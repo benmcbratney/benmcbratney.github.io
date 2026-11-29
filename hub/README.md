@@ -403,7 +403,7 @@ the flip clock (on the night screen too), swaps the card icons and puts a greeti
 |---|---|---|---|---|
 | Halloween | Oct 31 | Moonlit purple sky, orange clock, bats, cobwebs, a dangling spider | 🦇 💀 🕸️ 🎃 | Happy Halloween! |
 | Thanksgiving | Wed–Fri of Thanksgiving week | Autumn sunset, amber clock, falling maple leaves | 🦃 🏈 🍂 🥧 | Thanksgiving tomorrow! / Happy Thanksgiving! / Happy Thanksgiving weekend! |
-| Christmas | All of December | Snowy night sky, a decorated tree with twinkling lights, a glowing star and presents, a Santa hat on the red clock (green date tiles), falling snow, twinkling string lights | 🎄 ⭐ 🔥 🧣 | Happy holidays! / Merry Christmas Eve! / Merry Christmas! / Happy New Year's Eve! |
+| Christmas | All of December | Snowy night sky, a decorated tree with twinkling lights, a glowing star and presents, a Santa hat on the red clock (green date tiles), falling snow, twinkling string lights | 🎄 ⭐ 🔥 🧣 | 26 days until Christmas! (counting down) / Merry Christmas Eve! / Merry Christmas! / Happy holidays! (Dec 26–30) / Happy New Year's Eve! |
 | New Year's | Jan 1 | Midnight sky, gold clock, gold fireworks | 🎆 🏆 ❄️ 🎩 | Happy New Year 2027! (the new year) |
 | Valentine's Day | Feb 14 | Rosy sky, pink clock, floating hearts | 💌 💘 💗 🌹 | Happy Valentine's Day! |
 | St. Patrick's Day | Mar 17 | Emerald sky with a soft rainbow, green clock with gold date tiles, drifting shamrocks | ☘️ 🍀 🌈 🎩 | Happy St. Patrick's Day! |
