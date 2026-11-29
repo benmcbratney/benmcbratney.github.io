@@ -410,12 +410,17 @@
       day: function (d) { return d.getMonth() === 11 && d.getDate() === 25; },
       on: function (d) { return d.getMonth() === 11; },
       icons: { agenda: "🎄", scores: "⭐", nest: "🔥", wear: "🧣" },
+      // A countdown to Christmas (the look can be pinned any time of year), then
+      // greetings for Christmas Eve, the day, the week after and New Year's Eve.
       greeting: function (d) {
-        var day = d.getDate();
-        if (day === 24) return ["🎅", " Merry Christmas Eve!"];
-        if (day === 25) return ["🎄", " Merry Christmas!"];
-        if (day === 31) return ["🎉", " Happy New Year's Eve!"];
-        return ["🎄", " Happy holidays!"];
+        var day = d.getDate(), dec = d.getMonth() === 11;
+        if (dec && day === 24) return ["🎅", " Merry Christmas Eve!"];
+        if (dec && day === 25) return ["🎄", " Merry Christmas!"];
+        if (dec && day === 31) return ["🎉", " Happy New Year's Eve!"];
+        if (dec && day > 25) return ["🎄", " Happy holidays!"];
+        var today = new Date(d.getFullYear(), d.getMonth(), day);
+        var days = Math.round((new Date(d.getFullYear(), 11, 25) - today) / 864e5); // round() absorbs DST
+        return ["🎄", " " + days + (days === 1 ? " day" : " days") + " until Christmas!"];
       },
       confetti: ["#d6303a", "#1f8a4c", "#f4c95d", "#ffffff", "#2a6fdb", "#e9e9e9"],
       build: function (scene, front) {
