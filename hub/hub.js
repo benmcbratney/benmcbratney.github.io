@@ -297,6 +297,68 @@
     }
   }
 
+  // Christmas art, drawn here: a decorated tree (tiers of branches, a gold garland,
+  // glass ornaments, twinkling lights, a glowing star, presents underneath) and a
+  // Santa hat for the clock.
+  function christmasTreeSVG() {
+    var o = ['<svg viewBox="0 0 400 600" preserveAspectRatio="xMidYMax meet"><defs>' +
+      '<linearGradient id="xtGreen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2e8b4e"/><stop offset="1" stop-color="#14532d"/></linearGradient>' +
+      '<radialGradient id="xtGlow"><stop offset="0" stop-color="#ffe9a0" stop-opacity=".9"/><stop offset="1" stop-color="#ffd24a" stop-opacity="0"/></radialGradient>' +
+      '</defs>'];
+    var tiers = [[64, 186, 80], [136, 290, 120], [218, 400, 158], [306, 508, 194]]; // top, bottom, half-width
+    var lights = [], ornaments = [];
+    // Bottom tier first so each tier above overlaps the one below.
+    for (var i = tiers.length - 1; i >= 0; i--) {
+      var t = tiers[i], top = t[0], bot = t[1], hw = t[2];
+      o.push('<path d="M200 ' + top + 'L' + (200 - hw) + ' ' + bot + 'Q200 ' + (bot + 22) + ' ' + (200 + hw) + ' ' + bot + 'Z" fill="url(#xtGreen)"/>');
+      o.push('<path d="M200 ' + top + 'L' + (200 + hw) + ' ' + bot + 'Q' + (200 + hw / 2) + ' ' + (bot + 16) + ' 200 ' + (bot + 11) + 'Z" fill="#000" fill-opacity=".16"/>');
+      // A gold garland swooping across the tier.
+      var gy = top + (bot - top) * 0.62, gw = hw * 0.62;
+      o.push('<path d="M' + (200 - gw) + ' ' + (gy - 10) + 'Q200 ' + (gy + 26) + ' ' + (200 + gw) + ' ' + (gy - 16) + '" fill="none" stroke="#f4c95d" stroke-width="3" stroke-linecap="round"/>');
+      // Ornaments and lights scattered inside the tier's triangle.
+      for (var k = 0; k < 4 + i * 2; k++) {
+        var fy = top + 30 + Math.random() * (bot - top - 34), span = hw * (fy - top) / (bot - top) * 0.85;
+        var fx = 200 + (Math.random() * 2 - 1) * span;
+        if (k % 2) {
+          var c = ["#d6303a", "#f4c95d", "#2a6fdb", "#e9e9e9", "#c040c0"][(k + i) % 5];
+          ornaments.push('<circle cx="' + fx.toFixed(1) + '" cy="' + fy.toFixed(1) + '" r="' + (7 + i) + '" fill="' + c + '"/>' +
+            '<circle cx="' + (fx - 2.5).toFixed(1) + '" cy="' + (fy - 2.5).toFixed(1) + '" r="2.2" fill="#fff" fill-opacity=".7"/>');
+        } else {
+          var lc = ["#fff4c2", "#ff6b6b", "#7ad1ff", "#ffd24a"][(k + i) % 4];
+          lights.push('<circle class="xt-light" style="animation-delay:' + (-Math.random() * 2.4).toFixed(2) + 's" cx="' + fx.toFixed(1) + '" cy="' + fy.toFixed(1) +
+            '" r="3.4" fill="' + lc + '"/>');
+        }
+      }
+    }
+    o.push(ornaments.join(""), lights.join(""));
+    // Trunk, presents and the star.
+    o.push('<rect x="184" y="516" width="32" height="40" fill="#5a3418"/>');
+    [[96, 520, 70, 56, "#d6303a", "#f4c95d"], [252, 528, 64, 48, "#2a6fdb", "#ffffff"], [150, 548, 56, 40, "#f4c95d", "#d6303a"],
+      [214, 552, 46, 36, "#1f8a4c", "#f4c95d"]].forEach(function (g) {
+      o.push('<rect x="' + g[0] + '" y="' + g[1] + '" width="' + g[2] + '" height="' + g[3] + '" rx="3" fill="' + g[4] + '"/>' +
+        '<rect x="' + (g[0] + g[2] / 2 - 4) + '" y="' + g[1] + '" width="8" height="' + g[3] + '" fill="' + g[5] + '"/>' +
+        '<rect x="' + g[0] + '" y="' + (g[1] + g[3] / 2 - 4) + '" width="' + g[2] + '" height="8" fill="' + g[5] + '"/>' +
+        '<path d="M' + (g[0] + g[2] / 2) + ' ' + g[1] + 'q-14 -14 -18 -2q4 8 18 2q14 6 18 -2q-4 -12 -18 2z" fill="' + g[5] + '"/>');
+    });
+    var star = [];
+    for (var p = 0; p < 10; p++) {
+      var a = -Math.PI / 2 + p * Math.PI / 5, r = p % 2 ? 11 : 26;
+      star.push((200 + r * Math.cos(a)).toFixed(1) + " " + (52 + r * Math.sin(a)).toFixed(1));
+    }
+    o.push('<circle class="xt-star-glow" cx="200" cy="52" r="52" fill="url(#xtGlow)"/>');
+    o.push('<path d="M' + star.join("L") + 'Z" fill="#ffd24a" stroke="#fff3c4" stroke-width="2"/>');
+    o.push('</svg>');
+    return o.join("");
+  }
+
+  var SANTA_HAT_SVG = '<svg viewBox="0 0 120 92">' +
+    '<defs><linearGradient id="shRed" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8343f"/><stop offset="1" stop-color="#a3141f"/></linearGradient></defs>' +
+    '<path d="M12 70Q24 24 66 12Q98 4 112 40Q98 30 86 34Q68 44 62 70Z" fill="url(#shRed)"/>' +
+    '<path d="M40 30Q62 16 86 18" fill="none" stroke="#ff8a92" stroke-opacity=".5" stroke-width="3" stroke-linecap="round"/>' +
+    '<rect x="4" y="60" width="78" height="22" rx="11" fill="#f7f4ee"/>' +
+    '<path d="M12 66Q24 62 36 66T60 66T78 66" fill="none" stroke="#d9d3c7" stroke-width="2"/>' +
+    '<circle cx="110" cy="44" r="11" fill="#f7f4ee"/><circle cx="107" cy="41" r="4" fill="#fff"/></svg>';
+
   function thanksgivingDay(year) { return nthWeekday(year, 10, 4, 4); } // 4th Thursday of November
 
   var HOLIDAYS = {
@@ -358,6 +420,13 @@
       confetti: ["#d6303a", "#1f8a4c", "#f4c95d", "#ffffff", "#2a6fdb", "#e9e9e9"],
       build: function (scene, front) {
         scene.appendChild(el("div", "hd-stars"));
+        var tree = el("div", "hd-tree");
+        tree.innerHTML = christmasTreeSVG();
+        scene.appendChild(tree);
+        // A Santa hat perched on the corner of the clock panel (shown only at Christmas).
+        var hat = el("div", "hd-santa-hat");
+        hat.innerHTML = SANTA_HAT_SVG;
+        document.querySelector(".clock-unit").appendChild(hat);
         for (var i = 0; i < 28; i++) {
           var flake = el("div", "flake");
           var size = 3 + Math.random() * 5;
