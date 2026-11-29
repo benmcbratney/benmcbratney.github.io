@@ -887,6 +887,24 @@ body.christmas {
   100% { transform: translate3d(0, calc(100vh + 20px), 0); }
 }
 
+/* The tree stands behind the cards, centered so it rises through the gap between the
+   columns with its star in the open space under the clock. The Christmas cards drop
+   the frosted blur so it shows through them like tinted glass. */
+.hd-tree { position: absolute; left: 50%; bottom: 52px; height: 72%; transform: translateX(-50%); } /* presents sit just above the footer */
+.hd-tree svg { display: block; height: 100%; width: auto; }
+.xt-light { animation: twinkle 1.6s ease-in-out infinite alternate; }
+.xt-star-glow { animation: xt-glow 2.6s ease-in-out infinite alternate; }
+@keyframes xt-glow { from { opacity: 0.6; } to { opacity: 1; } }
+body.christmas .card, body.christmas .clock-unit, body.christmas .weather { -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* A Santa hat perched on the clock panel's top-left corner (built in hub.js). */
+.hd-santa-hat { display: none; }
+body.christmas .clock-unit { position: relative; }
+body.christmas .hd-santa-hat {
+  display: block; position: absolute; top: -34px; left: -26px; width: 104px; z-index: 3; pointer-events: none;
+  transform: rotate(-16deg); filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.4));
+}
+.hd-santa-hat svg { display: block; width: 100%; }
+@media (orientation: portrait) { body.christmas .hd-santa-hat { width: 80px; top: -30px; left: -22px; } }
 .lights { position: absolute; top: 0; left: 0; right: 0; height: 30px; }
 .lights svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .lights path { fill: none; stroke: #24321f; stroke-width: 1.6; vector-effect: non-scaling-stroke; }
