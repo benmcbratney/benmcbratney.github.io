@@ -437,14 +437,18 @@
   // day still gets the Bears look. Single-day holidays are always their actual day.
   function activeHoliday(now) {
     if (holidayPreview) return holidayPreview;
+    var game = !skinPreview && bearsGame(now);
     for (var name in HOLIDAYS) {
       var h = HOLIDAYS[name];
       if (!h.on(now)) continue;
-      if (!skinPreview && bearsGame(now) && !(h.day || h.on)(now)) return "";
-      return name;
+      return game && !(h.day || h.on)(now) ? "" : name;
     }
+    // A holiday look pinned in Settings (⚙︎ → Look) shows any day, like any pinned
+    // look: a Bears game day still wins.
+    if (HOLIDAYS[settings.skin] && !game && !skinPreview) return settings.skin;
     return "";
   }
+
 
   function updateHoliday(now) {
     var name = activeHoliday(now);
