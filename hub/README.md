@@ -409,7 +409,8 @@ the flip clock (on the night screen too), swaps the card icons and puts a greeti
 | St. Patrick's Day | Mar 17 | Emerald sky with a soft rainbow, green clock with gold date tiles, drifting shamrocks | ☘️ 🍀 🌈 🎩 | Happy St. Patrick's Day! |
 | 4th of July | Jul 4 | Starry navy sky, red clock, red/white/blue fireworks, bunting along the top | 🇺🇸 ⚾ 🎆 🌭 | Happy 4th of July! |
 
-To preview one on any day, add `?halloween`, `?thanksgiving`, `?christmas`, `?newyear`,
+Christmas can also be picked in ⚙︎ → **Look** to show it any day (a Bears game day or another
+holiday's actual day still wins). To preview one on any day, add `?halloween`, `?thanksgiving`, `?christmas`, `?newyear`,
 `?valentines`, `?stpatricks` or `?july4` to the address.
 The themes live in the `HOLIDAYS` table in `hub.js` and the holidays section of `hub.css`.
 
