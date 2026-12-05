@@ -180,16 +180,21 @@ input { -webkit-user-select: text; user-select: text; touch-action: auto; }
 .wear-grid { flex: 1; min-height: 0; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 10px 6px; }
 .wear-tile { width: 104px; text-align: center; min-width: 0; }
 /* Up to four items stay on one row, the tiles giving up a little width so they fit
-   (two rows of full-size icons don't fit the card). Five or more: two smaller rows. */
+   (two rows of full-size icons don't fit the card). Five or more: two smaller rows;
+   three or fewer: extra big. */
 .wear-grid:not(.many) { flex-wrap: nowrap; }
 .wear-grid:not(.many) .wear-tile { width: auto; flex: 0 1 104px; }
-.wear-tile-icon { font-size: 58px; line-height: 1.1; }
+.wear-tile-icon { font-size: 80px; line-height: 1.1; }
 .wear-svg { display: block; width: 1.1em; height: 1.1em; margin: 0 auto; overflow: visible; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35)); }
-.wear-tile-label { font-size: 17px; font-weight: 700; margin-top: 2px; }
-.wear-grid.many { gap: 6px 4px; }
-.wear-grid.many .wear-tile { width: 92px; }
-.wear-grid.many .wear-tile-icon { font-size: 44px; }
-.wear-grid.many .wear-tile-label { font-size: 14px; white-space: nowrap; }
+.wear-tile-label { font-size: 19px; font-weight: 700; margin-top: 2px; }
+.wear-grid.few { gap: 10px 18px; }
+.wear-grid.few .wear-tile { flex-basis: 128px; }
+.wear-grid.few .wear-tile-icon { font-size: 104px; }
+.wear-grid.few .wear-tile-label { font-size: 21px; }
+.wear-grid.many { gap: 2px 4px; }
+.wear-grid.many .wear-tile { width: 100px; }
+.wear-grid.many .wear-tile-icon { font-size: 56px; }
+.wear-grid.many .wear-tile-label { font-size: 15px; white-space: nowrap; }
 .wear-sub { text-align: center; color: var(--muted); font-size: 15px; font-weight: 600; margin-top: 6px; }
 .wear-feels { margin-left: auto; color: var(--muted); font-size: 15px; font-weight: 600; }
 .wx-now { display: flex; align-items: center; gap: 10px; }

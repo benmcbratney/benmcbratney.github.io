@@ -1285,7 +1285,8 @@
       // Big-coat days skip the shirt, but a game day still gets the jersey (after the hat).
       if (!items.some(function (it) { return it[0] === "jersey"; })) items.splice(2, 0, ["jersey", "Bears jersey"]);
     }
-    box.className = "wear-grid" + (items.length > 4 ? " many" : ""); // 5+ items: two rows of smaller tiles
+    // 5+ items: two rows of smaller tiles; 3 or fewer: extra-big ones.
+    box.className = "wear-grid" + (items.length > 4 ? " many" : items.length <= 3 ? " few" : "");
     items.forEach(function (it) {
       var item = el("div", "wear-tile");
       item.appendChild(wearIcon(el("div", "wear-tile-icon"), it[0]));
