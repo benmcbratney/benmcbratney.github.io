@@ -1993,6 +1993,85 @@
     return "Next: " + next.title + " · " + (isToday ? "" : "tomorrow ") + fmtTime(next.start);
   }
 
+  // ------------------------------------------------------------- countdown flip
+  // Now and then the calendar card flips over (like The Study's scoreboard) to a
+  // countdown: big day counts to the next two calendar events whose titles start with
+  // an emoji ("🏝️ Mexico"). It shows the calendar for a minute, then the countdown
+  // for a minute; tap the countdown to flip back early. With no tagged events it never flips.
+
+  var tagged = []; // [{ icon, label, start: Date, end: Date, allDay }]
+  var LEAD_EMOJI = /^((?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:️|‍|\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator})*)\s*/u;
+  var CAL_SECONDS = 60, COUNTDOWN_SECONDS = 60;
+  var showingCountdown = false, flipping = false;
+
+  function loadTagged() {
+    var p = demo ? Promise.resolve(demoTagged()) : api("/countdowns");
+    return p.then(function (data) {
+      tagged = [];
+      (data.events || []).forEach(function (e) {
+        var m = LEAD_EMOJI.exec((e.title || "").trim());
+        if (!m) return;
+        var label = e.title.trim().slice(m[0].length).replace(/⏳️?|\bcountdown\b\s*:?/ig, "").trim();
+        tagged.push({ icon: m[1], label: label || e.title, allDay: e.allDay, start: parseWall(e.start), end: parseWall(e.end || e.start) });
+      });
+      if (showingCountdown) renderCountdown();
+    }).catch(function () {}); // an older Worker without /countdowns: the card just never flips
+  }
+
+  // The next two tagged events that haven't ended, soonest first.
+  function nextTagged(now) {
+    return tagged.filter(function (e) { return e.allDay ? e.end > now || ymd(e.start) === ymd(now) : e.end > now; })
+      .sort(function (a, b) { return a.start - b.start; }).slice(0, 2);
+  }
+
+  function renderCountdown() {
+    var now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var box = $("countdown-list");
+    box.innerHTML = "";
+    var list = nextTagged(now);
+    box.className = "countdown-list" + (list.length === 1 ? " one" : "");
+    list.forEach(function (e) {
+      var d = new Date(e.start.getFullYear(), e.start.getMonth(), e.start.getDate());
+      var days = Math.max(0, Math.round((d - today) / 864e5)); // round() absorbs DST's 23/25-hour days
+      var item = el("div", "cdn-item");
+      item.appendChild(el("div", "cdn-icon", e.icon));
+      item.appendChild(el("div", "cdn-num" + (days === 0 ? " today" : ""), days === 0 ? "Today!" : String(days)));
+      item.appendChild(el("div", "cdn-unit", days === 0 ? "" : days === 1 ? "day until" : "days until"));
+      item.appendChild(el("div", "cdn-label", e.label));
+      item.appendChild(el("div", "cdn-date", DAY_NAMES[e.start.getDay()].slice(0, 3) + ", " + MONTHS[e.start.getMonth()].slice(0, 3) + " " + e.start.getDate()));
+      box.appendChild(item);
+    });
+  }
+
+  // Turn the card edge-on, swap sides while it's invisible, and turn it back.
+  function flipCalendar(toCountdown) {
+    if (flipping || toCountdown === showingCountdown) return;
+    var card = document.querySelector(".card.agenda");
+    flipping = true;
+    card.classList.add("flip-out");
+    setTimeout(function () {
+      showingCountdown = toCountdown;
+      if (toCountdown) renderCountdown();
+      card.classList.toggle("show-countdown", toCountdown);
+      card.classList.remove("flip-out");
+      card.classList.add("flip-in");
+      setTimeout(function () { card.classList.remove("flip-in"); flipping = false; }, 420);
+    }, 420);
+  }
+
+  var flipSeconds = 0;
+  function tickCountdownFlip() {
+    flipSeconds += 5;
+    var busy = document.querySelector(".modal:not([hidden])") || !$("night").hidden;
+    if (showingCountdown) {
+      if (flipSeconds >= COUNTDOWN_SECONDS || !nextTagged(new Date()).length) { flipSeconds = 0; flipCalendar(false); }
+    } else if (flipSeconds >= CAL_SECONDS) {
+      flipSeconds = 0;
+      if (!busy && nextTagged(new Date()).length) flipCalendar(true);
+    }
+  }
+  $("countdown-face").addEventListener("click", function () { flipSeconds = 0; flipCalendar(false); });
+
   // ------------------------------------------------------------- Todoist lists
 
   var lists = { chores: [], grocery: [] };
@@ -2825,6 +2904,16 @@
 
   // ------------------------------------------------------------- demo data
 
+  function demoTagged() {
+    var d = new Date();
+    return {
+      events: [
+        { title: "🏖️ Florida trip", allDay: true, start: ymd(addDays(d, 12)), end: ymd(addDays(d, 19)) },
+        { title: "🏝️ Mexico", allDay: true, start: ymd(addDays(d, 20)), end: ymd(addDays(d, 26)) },
+      ],
+    };
+  }
+
   function demoCalendar() {
     var d = new Date();
     function at(dayOffset, h, m) {
@@ -2905,7 +2994,7 @@
   // ------------------------------------------------------------- boot + refresh loop
 
   function refreshAll() {
-    return Promise.all([loadWeather(), loadCalendar(), loadLists(), loadNest(), loadFamily(), loadSpotify(), loadSports()]).then(function () {
+    return Promise.all([loadWeather(), loadCalendar(), loadLists(), loadNest(), loadFamily(), loadSpotify(), loadSports(), loadTagged()]).then(function () {
       lastSync = new Date();
       renderStatus();
     });
@@ -2919,6 +3008,8 @@
   setInterval(loadLists, 60 * 1000);
   setInterval(function () { if (!Object.keys(pendingSet).length) loadNest(); }, 2 * 60 * 1000);
   setInterval(loadCalendar, 5 * 60 * 1000);
+  setInterval(loadTagged, 60 * 60 * 1000);
+  setInterval(tickCountdownFlip, 5 * 1000);
   setInterval(loadWeather, 15 * 60 * 1000);
   // Scores: every minute during a game, every 5 minutes otherwise.
   var sportsTicks = 0;
