@@ -1996,12 +1996,12 @@
   // ------------------------------------------------------------- countdown flip
   // Now and then the calendar card flips over (like The Study's scoreboard) to a
   // countdown: big day counts to the next two calendar events whose titles start with
-  // an emoji ("🏝️ Mexico"). It shows the calendar for 45 seconds, then the countdown
-  // for 15; tap the countdown to flip back early. With no tagged events it never flips.
+  // an emoji ("🏝️ Mexico"). It shows the calendar for a minute, then the countdown
+  // for a minute; tap the countdown to flip back early. With no tagged events it never flips.
 
   var tagged = []; // [{ icon, label, start: Date, end: Date, allDay }]
   var LEAD_EMOJI = /^((?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:️|‍|\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator})*)\s*/u;
-  var CAL_SECONDS = 45, COUNTDOWN_SECONDS = 15;
+  var CAL_SECONDS = 60, COUNTDOWN_SECONDS = 60;
   var showingCountdown = false, flipping = false;
 
   function loadTagged() {

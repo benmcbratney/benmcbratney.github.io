@@ -284,10 +284,10 @@ Any field can be left out.
 
 ## Countdown flip (iPad)
 
-Every minute or so the iPad's calendar card flips over, like The Study's scoreboard, to a
+Every minute the iPad's calendar card flips over, like The Study's scoreboard, to a
 countdown card: big day counts to the next two calendar events whose titles start with an
 emoji, like "🏝️ Mexico" or "🎂 Tommy turns 5" (the emoji shows above the number). It stays
-on the calendar for 45 seconds and the countdown for 15; tap the countdown to flip back early.
+on the calendar for a minute and the countdown for a minute; tap the countdown to flip back early.
 With no emoji-tagged events coming up, it never flips. It uses the Worker's `/countdowns`, so
 the Worker needs the version that includes emoji-led events.
 
