@@ -273,7 +273,7 @@ free on a Mac mini.
 
 ## Family names (optional)
 
-Add a `FAMILY` **Secret** to the Worker so the countdowns can tell family birthdays from
+Add a `FAMILY` **Secret** to the Worker so The Study's countdowns can tell family birthdays from
 everyone else's. The names stay in Cloudflare, not in this public repo:
 
 ```json
