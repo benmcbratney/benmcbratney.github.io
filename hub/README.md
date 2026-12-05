@@ -26,7 +26,7 @@ With no backend configured the hub runs on demo data, so you can try it right aw
    | `HOME_TZ` | Text | `America/Chicago` |
    | `CHORES_PROJECT` | Text | Todoist project name, default `Chores` |
    | `GROCERY_PROJECT` | Text | Todoist project name, default `Groceries` |
-   | `FAMILY` | Secret | optional, picks out family birthdays for the countdowns (see below) |
+   | `FAMILY` | Secret | optional, picks out family birthdays for The Study's countdowns (see below) |
    | `KIDS_QUICK_ADD` | Text | optional JSON list of one-tap buttons for the Kids list, e.g. `["Kid One school clothes","More pull-ups"]` |
    | `NEWS_FEEDS` | Text | optional, RSS feeds for The Study's paper (see [The Study](#the-study-fire-tv-retro)) |
    | `WORK_CALENDARS` | Secret | optional, your work calendar's ICS link; only the office TV shows it (see [Office TV](#office-tv-fire-tv)) |
@@ -175,7 +175,7 @@ up just needs the new address (or use the same `#worker=…&key=…` link with `
 
 - **Brass clock**, plus the day and time in type.
 - **Countdowns** under the clock: the iPad's "days until", as up to three pages torn from a
-  desk calendar, picked the same way (see [Countdowns](#countdowns)): anything tagged ⏳ or
+  desk calendar, picked the same way (see [Countdowns](#countdowns-the-study)): anything tagged ⏳ or
   "countdown" in Google Calendar, then family birthdays, then holidays within 60 days.
 - **The Almanac** (weather) on parchment: conditions, a 5-day row, sunrise/sunset, how long
   the day is and how much daylight tomorrow gains or loses, and the moon's
@@ -273,7 +273,7 @@ free on a Mac mini.
 
 ## Family names (optional)
 
-Add a `FAMILY` **Secret** to the Worker so the countdowns can tell family birthdays from
+Add a `FAMILY` **Secret** to the Worker so The Study's countdowns can tell family birthdays from
 everyone else's. The names stay in Cloudflare, not in this public repo:
 
 ```json
@@ -282,9 +282,10 @@ everyone else's. The names stay in Cloudflare, not in this public repo:
 
 Any field can be left out.
 
-## Countdowns
+## Countdowns (The Study)
 
-"Days until" pills run along the bottom of the header (as many as fit on one line), picked in this order:
+The Study's desk-calendar countdowns (on the TV; the iPad shows no countdown row, just the
+Christmas countdown in its footer pill in December) are picked in this order:
 
 1. **Anything you tag in Google Calendar.** Start the title with an emoji, like
    "🏝️ Mexico", or put ⏳ or the word "countdown" in it, like "Countdown: last day of

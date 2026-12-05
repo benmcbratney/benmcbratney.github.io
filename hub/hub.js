@@ -1002,10 +1002,7 @@
   }
 
   // ------------------------------------------------------------- family
-  // Names come from the Worker's FAMILY secret, so they never live in this public repo.
-  // They pick out family birthdays for the countdowns.
-
-  var fam = null;
+  // The Worker's /family also carries the Kids list's one-tap buttons.
 
   function loadFamily() {
     if (demo) {
@@ -1013,7 +1010,6 @@
       return Promise.resolve();
     }
     return api("/family").then(function (data) {
-      fam = data.family || null;
       kidsQuickAdd = data.kidsQuickAdd || [];
     }).catch(function () {});
   }
@@ -1456,11 +1452,11 @@
     syncPillRow();
   }
 
-  // The pill row under the header holds the rain heads-up and the countdowns (and the
-  // Bears pennant on game days); hide
+  // The pill row under the header holds the rain heads-up (and the Bears pennant on
+  // game days); hide
   // it (and its gap) when there is nothing to show.
   function syncPillRow() {
-    $("pill-row").hidden = $("precip-alert").hidden && $("countdowns").hidden && skinOn !== "bears"; // the Bears pennant lives here too
+    $("pill-row").hidden = $("precip-alert").hidden && skinOn !== "bears"; // the Bears pennant lives here too
   }
 
   // ------------------------------------------------------------- sports scores
@@ -1995,118 +1991,6 @@
     if (!next) return "";
     var isToday = next.start.getDate() === now.getDate();
     return "Next: " + next.title + " · " + (isToday ? "" : "tomorrow ") + fmtTime(next.start);
-  }
-
-  // ------------------------------------------------------------- countdowns
-  // Days-until pills in a row along the bottom of the header. Three sources, in priority order:
-  //   1. Calendar events tagged with ⏳ or "countdown" in the title (a year ahead)
-  //   2. Family birthdays (all-day "birthday" events naming someone in FAMILY)
-  //   3. Built-in holidays, once they're within HOLIDAY_WINDOW days
-  // Tag an event "🏖️ Florida trip ⏳" in Google Calendar and it shows up here.
-
-  var MAX_COUNTDOWNS = 4;
-  var HOLIDAY_WINDOW = 60;
-  var BIRTHDAY_WINDOW = 60;
-  var calCountdowns = [];
-
-  function easter(year) {
-    // Anonymous Gregorian algorithm.
-    var a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4;
-    var f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
-    var h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
-    var l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
-    var month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
-    return new Date(year, month - 1, day);
-  }
-
-  function holidays(year) {
-    return [
-      ["🎆", "New Year's", new Date(year, 0, 1)],
-      ["❤️", "Valentine's Day", new Date(year, 1, 14)],
-      ["☘️", "St. Patrick's Day", new Date(year, 2, 17)],
-      ["🐣", "Easter", easter(year)],
-      ["💐", "Mother's Day", new Date(year, 4, nthWeekday(year, 4, 0, 2))],
-      ["👔", "Father's Day", new Date(year, 5, nthWeekday(year, 5, 0, 3))],
-      ["🎇", "Fourth of July", new Date(year, 6, 4)],
-      ["🎃", "Halloween", new Date(year, 9, 31)],
-      ["🦃", "Thanksgiving", new Date(year, 10, nthWeekday(year, 10, 4, 4))],
-      ["🎄", "Christmas", new Date(year, 11, 25)],
-    ];
-  }
-
-  // Leading emoji (with skin tones, flags and ZWJ sequences) becomes the tile icon.
-  var LEAD_EMOJI = /^((?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:️|‍|\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator})*)\s*/u;
-
-  function cleanCountdownTitle(title) {
-    var t = title.replace(/⏳️?/g, "").replace(/\bcountdown\b\s*:?/ig, "")
-      .replace(/\s{2,}/g, " ").replace(/^[\s:–—-]+|[\s:–—-]+$/g, "");
-    var m = LEAD_EMOJI.exec(t);
-    return m ? { icon: m[1], label: t.slice(m[0].length) || t } : { icon: "⏳", label: t || title };
-  }
-
-  function daysUntil(date, today) {
-    var d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-    return Math.round((d - today) / 864e5); // round() absorbs DST's 23/25-hour days
-  }
-
-  function familyName(title) {
-    if (!fam) return null;
-    var everyone = fam.parents.concat(fam.kids, fam.dog ? [fam.dog] : []);
-    return everyone.filter(function (n) { return title.toLowerCase().indexOf(n.toLowerCase()) >= 0; })[0] || null;
-  }
-
-  function countdownItems(now) {
-    var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    var tagged = [], bdays = [], hols = [];
-    calCountdowns.forEach(function (e) {
-      if (!e.allDay && e.end <= now) return; // already over
-      var days = Math.max(0, daysUntil(e.start, today));
-      // Tagged: starts with an emoji ("🏝️ Mexico"), or has ⏳ / "countdown" in it.
-      if (/⏳|\bcountdown\b/i.test(e.title) || LEAD_EMOJI.test(e.title.trim())) {
-        var c = cleanCountdownTitle(e.title);
-        tagged.push({ icon: c.icon, label: c.label, days: days });
-      } else {
-        var who = familyName(e.title);
-        if (who && days <= BIRTHDAY_WINDOW) bdays.push({ icon: "🎂", label: who + "'s birthday", short: who, days: days });
-      }
-    });
-    [now.getFullYear(), now.getFullYear() + 1].forEach(function (y) {
-      holidays(y).forEach(function (h) {
-        var days = daysUntil(h[2], today);
-        if (days >= 0 && days <= HOLIDAY_WINDOW) hols.push({ icon: h[0], label: h[1], days: days });
-      });
-    });
-    var byDays = function (a, b) { return a.days - b.days; };
-    [tagged, bdays, hols].forEach(function (g) { g.sort(byDays); });
-    return tagged.concat(bdays, hols).slice(0, MAX_COUNTDOWNS).sort(byDays);
-  }
-
-  function loadCountdowns() {
-    var p = demo ? Promise.resolve(demoCountdowns()) : api("/countdowns");
-    return p.then(function (data) {
-      calCountdowns = data.events.map(function (e) {
-        return { title: e.title, allDay: e.allDay, start: parseWall(e.start), end: parseWall(e.end || e.start) };
-      });
-      renderCountdowns();
-    }).catch(function (e) {
-      // An older Worker without /countdowns still gets the built-in holidays.
-      if (!/HTTP 404/.test(e.message)) setProblem("countdowns", e.message);
-      renderCountdowns();
-    });
-  }
-
-  function renderCountdowns() {
-    var box = $("countdowns");
-    var items = countdownItems(new Date());
-    box.innerHTML = "";
-    box.hidden = !items.length;
-    // Header pills, soonest first; any that don't fit on one line are clipped.
-    items.forEach(function (c) {
-      var pill = el("span", "cd-pill" + (c.days === 0 ? " today" : ""), c.icon + " " + c.label + " · ");
-      pill.appendChild(el("b", null, c.days === 0 ? "Today!" : c.days === 1 ? "Tomorrow" : c.days + " days"));
-      box.appendChild(pill);
-    });
-    syncPillRow();
   }
 
   // ------------------------------------------------------------- Todoist lists
@@ -2961,17 +2845,6 @@
     };
   }
 
-  function demoCountdowns() {
-    var d = new Date();
-    return {
-      events: [
-        { title: "🏖️ Florida trip ⏳", allDay: true, start: ymd(addDays(d, 38)), end: ymd(addDays(d, 45)) },
-        { title: "Countdown: Last day of school", allDay: true, start: ymd(addDays(d, 12)), end: ymd(addDays(d, 13)) },
-        { title: "🏝️ Mexico", allDay: true, start: ymd(addDays(d, 52)), end: ymd(addDays(d, 58)) },
-      ],
-    };
-  }
-
   function demoThermostats() {
     return [
       { id: "demo-up", name: "Upstairs", online: true, ambientC: 21.1, humidity: 44, mode: "HEAT", hvac: "HEATING", eco: false, heatC: 22.2,
@@ -3032,7 +2905,7 @@
   // ------------------------------------------------------------- boot + refresh loop
 
   function refreshAll() {
-    return Promise.all([loadWeather(), loadCalendar(), loadLists(), loadNest(), loadFamily(), loadSpotify(), loadCountdowns(), loadSports()]).then(function () {
+    return Promise.all([loadWeather(), loadCalendar(), loadLists(), loadNest(), loadFamily(), loadSpotify(), loadSports()]).then(function () {
       lastSync = new Date();
       renderStatus();
     });
@@ -3047,11 +2920,10 @@
   setInterval(function () { if (!Object.keys(pendingSet).length) loadNest(); }, 2 * 60 * 1000);
   setInterval(loadCalendar, 5 * 60 * 1000);
   setInterval(loadWeather, 15 * 60 * 1000);
-  setInterval(loadCountdowns, 60 * 60 * 1000);
   // Scores: every minute during a game, every 5 minutes otherwise.
   var sportsTicks = 0;
   setInterval(function () { sportsTicks++; if (sportsLive() || sportsTicks % 5 === 0) loadSports(); }, 60 * 1000);
-  setInterval(function () { renderAgenda(); renderCountdowns(); renderWearCard(); renderStatus(); }, 60 * 1000); // keep "now"/"past" styling current
+  setInterval(function () { renderAgenda(); renderWearCard(); renderStatus(); }, 60 * 1000); // keep "now"/"past" styling current
   setInterval(checkForUpdate, 10 * 60 * 1000);
   setInterval(function () { tickTimers(); renderSpotifyProgress(); }, 1000);
   // Spotify: every 10s while something's playing, every 30s otherwise.
