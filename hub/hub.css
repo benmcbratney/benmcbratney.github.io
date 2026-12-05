@@ -422,20 +422,10 @@ body.glass-dark .tstat.cooling .t-status, body.glass-dark .tstat.cooling .t-targ
 .event.now .pill { color: #fff; background: var(--accent); }
 .event.past { opacity: 0.4; }
 
-/* ---------------------------------------------------------------- countdowns */
-
-/* Countdown pills: a full-width row along the bottom of the header, one line only. */
+/* ---------------------------------------------------------------- pill row */
+/* Under the header: the rain/snow heads-up (and the Bears pennant on game days). */
 .pill-row { flex-basis: 100%; min-width: 0; display: flex; gap: 8px; }
 .pill-row[hidden] { display: none; }
-.countdowns { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px 8px; max-height: 30px; overflow: hidden; }
-.countdowns[hidden] { display: none; }
-.cd-pill {
-  padding: 4px 12px; border-radius: 999px; font-size: 15px; font-weight: 500; white-space: nowrap; line-height: 22px;
-  background: rgba(20, 30, 50, 0.5); color: #fff; text-shadow: none;
-  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
-}
-.cd-pill b { font-weight: 700; }
-.cd-pill.today { background: rgba(200, 85, 61, 0.9); }
 
 /* ---------------------------------------------------------------- calendar layouts */
 
@@ -755,8 +745,6 @@ body.holiday .clock-unit, body.holiday .weather { background: var(--hd-glass); b
 body.holiday .flip, body.holiday .night-time .flip { color: var(--hd-digits); text-shadow: 0 0 10px var(--hd-digits-glow); }
 body.holiday .tile { color: var(--hd-tiles); text-shadow: 0 0 8px var(--hd-digits-glow); }
 body.holiday .night { color: var(--hd-night-ink); }
-body.holiday .cd-pill { background: var(--hd-glass); }
-body.holiday .cd-pill.today { background: var(--accent); }
 body.holiday .hd-pill {
   display: inline-block; flex: none; white-space: nowrap; padding: 4px 12px; border-radius: 999px;
   font-size: 15px; font-weight: 700; background: var(--hd-pill-bg); color: var(--hd-pill-ink); text-shadow: none;
@@ -1011,7 +999,6 @@ body.skin-cork .clock-unit, body.skin-bento .clock-unit, body.skin-bauhaus .cloc
 body.skin-cork .weather, body.skin-bento .weather, body.skin-bauhaus .weather {
   -webkit-backdrop-filter: none; backdrop-filter: none;
 }
-body.skin-cork .cd-pill, body.skin-bento .cd-pill, body.skin-bauhaus .cd-pill,
 body.skin-cork .timer-btn, body.skin-bento .timer-btn, body.skin-bauhaus .timer-btn {
   -webkit-backdrop-filter: none; backdrop-filter: none;
 }
@@ -1096,8 +1083,6 @@ body.skin-cork .tile { background: none; box-shadow: none; color: #d2403a; font-
 body.skin-cork .tile::after { display: none; }
 body.skin-cork .tile-word { gap: 0; }
 /* Countdowns and footer buttons as little paper tags. */
-body.skin-cork .cd-pill { background: #fffdf5; color: #2a2622; border-radius: 3px; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25); }
-body.skin-cork .cd-pill.today { background: #ffe66d; }
 body.skin-cork .timer-btn { background: #fffdf5; color: #2a2622; border-radius: 4px; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25); }
 body.skin-cork .pill-count { background: #e9e1cf; color: #2a2622; }
 body.skin-cork .list-pill.has-items .pill-count { background: var(--accent); color: #fff; }
@@ -1110,8 +1095,7 @@ body.skin-cork .sm-tile.live { background: rgba(210, 64, 58, 0.14); }
 body.skin-cork .wk-col { background: rgba(80, 110, 170, 0.06); }
 body.skin-cork .wk-col.today { background: #fff6c4; }
 /* After dark, the cards dim like a room lit by one lamp. */
-body.skin-cork.evening .card, body.skin-cork.evening .clock-unit, body.skin-cork.evening .weather,
-body.skin-cork.evening .cd-pill, body.skin-cork.evening .timer-btn { filter: brightness(0.86) sepia(0.12); }
+body.skin-cork.evening .card, body.skin-cork.evening .clock-unit, body.skin-cork.evening .weather, body.skin-cork.evening .timer-btn { filter: brightness(0.86) sepia(0.12); }
 
 /* ---- Bauhaus: a mid-century poster. Cream page, big flat shapes, square black-
    outlined cards with color-block labels, Futura, and a mustard clock tile. */
@@ -1163,8 +1147,6 @@ body.skin-bauhaus .flip::after { display: none; }
 body.skin-bauhaus .flip-ampm { color: var(--bh-ink); }
 body.skin-bauhaus .tile { background: var(--bh-ink); color: var(--bh-cream); border-radius: 0; box-shadow: none; font-family: var(--bh-font); }
 body.skin-bauhaus .tile::after { display: none; }
-body.skin-bauhaus .cd-pill { background: var(--bh-cream); color: var(--bh-ink); border: 2px solid var(--bh-ink); border-radius: 0; line-height: 18px; }
-body.skin-bauhaus .cd-pill.today { background: var(--bh-coral); color: #fff; }
 body.skin-bauhaus .precip-alert { border-radius: 0; }
 body.skin-bauhaus .timer-btn { background: var(--bh-cream); color: var(--bh-ink); border: 2px solid var(--bh-ink); border-radius: 0; box-shadow: 3px 3px 0 var(--bh-ink); }
 body.skin-bauhaus .pill-count { background: var(--bh-ink); color: var(--bh-cream); border-radius: 0; }
@@ -1205,8 +1187,6 @@ body.skin-bento .tile { background: rgba(27, 26, 23, 0.12); box-shadow: none; co
 body.skin-bento .tile::after { display: none; }
 body.skin-bento .wx-strip { border-left-color: rgba(255, 255, 255, 0.3); }
 body.skin-bento .fc-pop { color: #d6ecff; }
-body.skin-bento .cd-pill { background: #262a33; }
-body.skin-bento .cd-pill.today { background: #e0573a; }
 body.skin-bento .timer-btn { background: #262a33; }
 body.skin-bento .event.now { background: rgba(255, 255, 255, 0.14); }
 body.skin-bento .event.now .pill { background: #fff; color: #2c3e78; }
@@ -1228,11 +1208,7 @@ body.skin-bento.evening .card, body.skin-bento.evening .clock-unit, body.skin-be
 body.skin-hero .bg-layer, body.skin-princess .bg-layer,
 body.skin-hero .backdrop::after, body.skin-princess .backdrop::after { display: none; }
 body.skin-hero, body.skin-princess { --photo-shadow: none; }
-body.skin-hero .card, body.skin-princess .card,
-body.skin-hero .clock-unit, body.skin-princess .clock-unit,
-body.skin-hero .weather, body.skin-princess .weather,
-body.skin-hero .cd-pill, body.skin-princess .cd-pill,
-body.skin-hero .timer-btn, body.skin-princess .timer-btn { -webkit-backdrop-filter: none; backdrop-filter: none; }
+body.skin-hero .card, body.skin-princess .card, body.skin-hero .clock-unit, body.skin-princess .clock-unit, body.skin-hero .weather, body.skin-princess .weather, body.skin-hero .timer-btn, body.skin-princess .timer-btn { -webkit-backdrop-filter: none; backdrop-filter: none; }
 .sk-scene, .sk-front { display: none; }
 body.skin-hero .sk-hero, body.skin-princess .sk-princess, body.skin-bauhaus .sk-bauhaus, body.skin-cars .sk-cars, body.skin-afterdark .sk-afterdark { display: block; }
 .sk-scene { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
@@ -1303,8 +1279,6 @@ body.skin-hero .clock-unit::after {
   clip-path: polygon(50% 0, 61% 30%, 95% 16%, 72% 44%, 100% 62%, 66% 66%, 74% 100%, 50% 76%, 26% 100%, 34% 66%, 0 62%, 28% 44%, 5% 16%, 39% 30%);
 }
 /* Speech-bubble pills and comic buttons. */
-body.skin-hero .cd-pill { background: #fff; color: #111; border: 3px solid #111; line-height: 16px; font-weight: 700; }
-body.skin-hero .cd-pill.today { background: #e8322f; color: #fff; }
 body.skin-hero .precip-alert { border: 3px solid #111; line-height: 16px; }
 body.skin-hero .timer-btn { background: #ffd23f; color: #111; border: 3px solid #111; box-shadow: 3px 3px 0 #111; font-weight: 800; }
 body.skin-hero .pill-count { background: #fff; color: #111; }
@@ -1381,8 +1355,6 @@ body.skin-princess .clock-unit::before {
   content: "👑"; position: absolute; top: -26px; left: 50%; margin-left: -20px; font-size: 38px; line-height: 1;
   transform: rotate(-8deg); filter: drop-shadow(0 3px 4px rgba(150, 60, 140, 0.35));
 }
-body.skin-princess .cd-pill { background: rgba(255, 255, 255, 0.9); color: #5a2a5e; box-shadow: inset 0 0 0 1.5px var(--gold); }
-body.skin-princess .cd-pill.today { background: var(--accent); color: #fff; }
 body.skin-princess .timer-btn { background: rgba(255, 255, 255, 0.9); color: #5a2a5e; box-shadow: inset 0 0 0 1.5px var(--gold); }
 body.skin-princess .pill-count { background: #f6d9ea; color: #5a2a5e; }
 body.skin-princess .list-pill.has-items .pill-count { background: var(--accent); color: #fff; }
@@ -1416,7 +1388,7 @@ body.skin-princess:not(.evening) .sk-sparkle { color: #f5c94f; text-shadow: 0 0 
    clock, a footer pill following the game, and a football spiraling by. */
 
 body.skin-bears .bg-layer, body.skin-bears .backdrop::after { display: none; }
-body.skin-bears .cd-pill, body.skin-bears .timer-btn { -webkit-backdrop-filter: none; backdrop-filter: none; }
+body.skin-bears .timer-btn { -webkit-backdrop-filter: none; backdrop-filter: none; }
 body.skin-bears .sk-bears { display: block; }
 body.skin-bears {
   --navy: #0b162a; --orange: #c83803; --orange-hi: #ff6a2b;
@@ -1479,8 +1451,6 @@ body.skin-bears .bears-pennant {
   font-family: var(--bears-font); font-style: italic; font-size: 17px; font-weight: 800; letter-spacing: 1px;
   color: var(--orange); text-shadow: none; white-space: nowrap;
 }
-body.skin-bears .cd-pill { background: rgba(11, 22, 42, 0.85); color: #fff; }
-body.skin-bears .cd-pill.today { background: var(--orange); }
 body.skin-bears .timer-btn { background: rgba(11, 22, 42, 0.85); color: #fff; }
 body.skin-bears .event.now { background: rgba(200, 56, 3, 0.25); }
 body.skin-bears .sm-tile.live { background: rgba(200, 56, 3, 0.35); }
@@ -1515,8 +1485,7 @@ body.skin-bears .bears-pill {
    lane lines, cards as road signs, a license-plate clock, and vehicles driving by. */
 
 body.skin-cars .bg-layer, body.skin-cars .backdrop::after { display: none; }
-body.skin-cars .card, body.skin-cars .clock-unit, body.skin-cars .weather,
-body.skin-cars .cd-pill, body.skin-cars .timer-btn { -webkit-backdrop-filter: none; backdrop-filter: none; }
+body.skin-cars .card, body.skin-cars .clock-unit, body.skin-cars .weather, body.skin-cars .timer-btn { -webkit-backdrop-filter: none; backdrop-filter: none; }
 body.skin-cars {
   --on-photo: #fff; --on-photo-muted: rgba(255, 255, 255, 0.85); --photo-shadow: none;
   --accent: #e8590c; --accent-soft: rgba(232, 89, 12, 0.18);
@@ -1594,8 +1563,6 @@ body.skin-cars .tile { background: none; box-shadow: none; color: #1d3a7a; font-
 body.skin-cars .tile::after { display: none; }
 body.skin-cars .tile-word { gap: 1px; }
 /* Countdowns as yellow road signs; footer buttons as white signs. */
-body.skin-cars .cd-pill { background: #ffd200; color: #111; border: 2px solid #111; border-radius: 6px; line-height: 18px; font-family: var(--sign-font); font-weight: 600; }
-body.skin-cars .cd-pill.today { background: #c8102e; color: #fff; border-color: #fff; }
 body.skin-cars .timer-btn { background: #fff; color: #111; border-radius: 8px; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.4); }
 body.skin-cars .pill-count { background: #111; color: #fff; }
 body.skin-cars .list-pill.has-items .pill-count { background: #c8102e; }
@@ -1630,8 +1597,7 @@ body.skin-cars.evening .card, body.skin-cars.evening .clock-unit, body.skin-cars
    plaque in Didot. If night mode starts before 11pm, the night clock matches. */
 
 body.skin-afterdark .bg-layer, body.skin-afterdark .backdrop::after { display: none; }
-body.skin-afterdark .card, body.skin-afterdark .clock-unit, body.skin-afterdark .weather,
-body.skin-afterdark .cd-pill, body.skin-afterdark .timer-btn { -webkit-backdrop-filter: none; backdrop-filter: none; }
+body.skin-afterdark .card, body.skin-afterdark .clock-unit, body.skin-afterdark .weather, body.skin-afterdark .timer-btn { -webkit-backdrop-filter: none; backdrop-filter: none; }
 body.skin-afterdark {
   --ad-ink: #f1e6d0; --ad-muted: rgba(241, 230, 208, 0.62); --ad-gold: #d9b76a; --ad-gold-hi: #f3d995;
   --ad-glass: rgba(14, 9, 8, 0.6);
@@ -1746,11 +1712,10 @@ body.skin-afterdark .tile-word { gap: 0; }
 body.skin-afterdark .wear-tile-icon, body.skin-afterdark .wx-icon, body.skin-afterdark .fc-icon,
 body.skin-afterdark .sp-art, body.skin-afterdark .sm-emoji, body.skin-afterdark .card h2 .icon { filter: brightness(0.8) saturate(0.75) sepia(0.15); }
 /* Pills and buttons: black with a thin gold rule, square deco corners. */
-body.skin-afterdark .cd-pill, body.skin-afterdark .timer-btn {
+body.skin-afterdark .timer-btn {
   background: rgba(10, 9, 8, 0.82); color: var(--ad-ink); border-radius: 0; box-shadow: inset 0 0 0 1px rgba(217, 183, 106, 0.6);
   letter-spacing: 0.5px;
 }
-body.skin-afterdark .cd-pill.today { background: var(--ad-gold); color: #14100a; }
 body.skin-afterdark .pill-count { background: rgba(217, 183, 106, 0.2); color: var(--ad-ink); border-radius: 0; }
 body.skin-afterdark .list-pill.has-items .pill-count { background: var(--ad-gold); color: #14100a; }
 body.skin-afterdark .event.now { background: rgba(217, 183, 106, 0.12); }
