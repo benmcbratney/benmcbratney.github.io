@@ -2041,7 +2041,20 @@
       item.appendChild(el("div", "cdn-date", DAY_NAMES[e.start.getDay()].slice(0, 3) + ", " + MONTHS[e.start.getMonth()].slice(0, 3) + " " + e.start.getDate()));
       box.appendChild(item);
     });
+    fitCountdown();
   }
+
+  // Start at full size and shrink until nothing spills out of the card: it's shorter on
+  // days the Scores card or the rain/Bears row takes some of the column.
+  function fitCountdown() {
+    var box = $("countdown-list"), size = 16;
+    box.style.fontSize = size + "px";
+    while (size > 7 && (box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1)) {
+      size -= 0.5;
+      box.style.fontSize = size + "px";
+    }
+  }
+  window.addEventListener("resize", function () { if (showingCountdown) fitCountdown(); });
 
   // Turn the card edge-on, swap sides while it's invisible, and turn it back.
   function flipCalendar(toCountdown) {
@@ -2051,8 +2064,8 @@
     card.classList.add("flip-out");
     setTimeout(function () {
       showingCountdown = toCountdown;
+      card.classList.toggle("show-countdown", toCountdown); // shown first, so it can be measured
       if (toCountdown) renderCountdown();
-      card.classList.toggle("show-countdown", toCountdown);
       card.classList.remove("flip-out");
       card.classList.add("flip-in");
       setTimeout(function () { card.classList.remove("flip-in"); flipping = false; }, 420);
@@ -2062,6 +2075,7 @@
   var flipSeconds = 0;
   function tickCountdownFlip() {
     flipSeconds += 5;
+    if (showingCountdown && !flipping) fitCountdown(); // the card may have changed height
     var busy = document.querySelector(".modal:not([hidden])") || !$("night").hidden;
     if (showingCountdown) {
       if (flipSeconds >= COUNTDOWN_SECONDS || !nextTagged(new Date()).length) { flipSeconds = 0; flipCalendar(false); }
