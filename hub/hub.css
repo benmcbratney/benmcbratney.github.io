@@ -639,6 +639,15 @@ body.is-night #hub { visibility: hidden; }
   width: 100%; aspect-ratio: 1 / 1; border-radius: 10px; background: #1db954 center / cover no-repeat;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); display: flex; align-items: center; justify-content: center; font-size: 34px;
 }
+/* Recently played: one row of covers that scrolls sideways, above the playlist grid. */
+.music-recents {
+  display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - 56px) / 5); grid-template-columns: none; gap: 14px;
+  overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 2px 2px 6px; flex: none;
+}
+.music-recents[hidden], .music-label[hidden] { display: none; }
+.music-recents > .music-note { grid-column: 1 / -1; width: 100%; } /* the how-to note spans the row */
+.music-cover.artist { border-radius: 50%; }
+.music-kind { font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 1px; }
 .music-pl-name { font-size: 15px; font-weight: 600; margin-top: 6px; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .music-note { color: var(--muted); font-size: 16px; padding: 4px 0; }
 .music-error { margin-top: 10px; padding: 10px 14px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: 15px; }

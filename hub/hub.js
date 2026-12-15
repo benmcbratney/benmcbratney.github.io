@@ -2762,9 +2762,10 @@
   }
 
   // ------------------------------------------------------------- music picker
-  // Tap the Spotify card: pick a speaker ("Play on") and a playlist.
+  // Tap the Spotify card: pick a speaker ("Play on"), then something you played recently
+  // (playlists, albums and artists) or one of your playlists.
 
-  var library = null;       // { playlists, devices } from the Worker
+  var library = null;       // { playlists, recents, devices } from the Worker
   var musicDevice = null;   // chosen speaker id
   var musicBusy = null;     // playlist uri or device id being sent
   var DEVICE_ICONS = { Computer: "💻", Smartphone: "📱", Tablet: "📱", Speaker: "🔊", TV: "📺", CastAudio: "🔊",
@@ -2823,17 +2824,35 @@
       devBox.appendChild(b);
     });
 
+    // Recently played: hidden on an older Worker (no recents at all); a how-to note when
+    // the Spotify sign-in predates the recently-played permission (recents: null).
+    var recBox = $("music-recents");
+    recBox.innerHTML = "";
+    var hideRecents = library.recents === undefined;
+    recBox.hidden = $("music-recents-label").hidden = hideRecents;
+    recBox.style.display = hideRecents ? "" : library.recents && library.recents.length ? "" : "block"; // a note, not a row of tiles
+    if (library.recents === null) {
+      recBox.appendChild(el("div", "music-note", "To see recents here, reconnect Spotify once: open your Worker's /spotify/connect page and update SPOTIFY_REFRESH_TOKEN."));
+    } else if (library.recents && !library.recents.length) {
+      recBox.appendChild(el("div", "music-note", "Nothing played lately."));
+    }
+    (library.recents || []).forEach(function (it) { recBox.appendChild(musicTile(it)); });
+
     if (!library.playlists.length) plBox.appendChild(el("div", "music-note", "No playlists found on this Spotify account."));
-    library.playlists.forEach(function (pl) {
-      var b = el("button", "music-pl" + (musicBusy === pl.uri ? " busy" : ""));
-      b.type = "button";
-      var cover = el("div", "music-cover", pl.image ? null : "🎵");
-      if (pl.image) cover.style.backgroundImage = "url(\"" + pl.image + "\")";
-      b.appendChild(cover);
-      b.appendChild(el("div", "music-pl-name", pl.name));
-      b.addEventListener("click", function () { playPlaylist(pl); });
-      plBox.appendChild(b);
-    });
+    library.playlists.forEach(function (pl) { plBox.appendChild(musicTile(pl)); });
+  }
+
+  // A cover tile for a playlist, album or artist; tap it to play on the chosen speaker.
+  function musicTile(pl) {
+    var b = el("button", "music-pl" + (musicBusy === pl.uri ? " busy" : ""));
+    b.type = "button";
+    var cover = el("div", "music-cover" + (pl.kind === "Artist" ? " artist" : ""), pl.image ? null : pl.kind === "Artist" ? "🎤" : pl.kind === "Album" ? "💿" : "🎵");
+    if (pl.image) cover.style.backgroundImage = "url(\"" + pl.image + "\")";
+    b.appendChild(cover);
+    b.appendChild(el("div", "music-pl-name", pl.name));
+    if (pl.kind) b.appendChild(el("div", "music-kind", pl.kind));
+    b.addEventListener("click", function () { playPlaylist(pl); });
+    return b;
   }
 
   function musicSend(body, busyKey) {
@@ -2886,6 +2905,14 @@
       "Focus", "90s Hits", "Christmas Classics", "Lullabies"];
     return {
       playlists: names.map(function (n, i) { return { uri: "spotify:playlist:demo" + i, name: n, image: null }; }),
+      recents: [
+        { uri: "spotify:playlist:demo2", name: "Kids Dance Party", image: null, kind: "Playlist" },
+        { uri: "spotify:album:demoA", name: "A Charlie Brown Christmas", image: null, kind: "Album" },
+        { uri: "spotify:artist:demoB", name: "The Beatles", image: null, kind: "Artist" },
+        { uri: "spotify:playlist:demo8", name: "Christmas Classics", image: null, kind: "Playlist" },
+        { uri: "spotify:album:demoC", name: "Encanto", image: null, kind: "Album" },
+        { uri: "spotify:playlist:demo4", name: "Chill Sunday", image: null, kind: "Playlist" },
+      ],
       devices: [
         { id: "d1", name: "Kitchen Echo", type: "Speaker", active: true, restricted: false },
         { id: "d2", name: "Living Room TV", type: "TV", active: false, restricted: false },

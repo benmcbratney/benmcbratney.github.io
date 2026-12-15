@@ -48,7 +48,7 @@
 //   GET  /nest/callback   (browser, no key) shows the refresh token to save
 //   GET  /spotify                      now playing (null when Spotify isn't configured)
 //   POST /spotify/control {"action": "play"|"pause"|"next"|"previous"}
-//   GET  /spotify/library              your playlists + Spotify Connect speakers
+//   GET  /spotify/library              your playlists, recently played, + Spotify Connect speakers
 //   POST /spotify/play    {"deviceId": "...", "uri": "spotify:playlist:…"}   (uri optional: just move playback)
 //   GET  /spotify/connect, /spotify/callback   (browser, no key) one-time sign-in
 //   GET  /sports                       last/live/next game for each team (ESPN's free feeds)
@@ -243,7 +243,8 @@ async function todoistLists(env) {
 // ---------------------------------------------------------------- Spotify (now playing)
 
 const SPOTIFY_SCOPES =
-  "user-read-playback-state user-read-currently-playing user-modify-playback-state playlist-read-private playlist-read-collaborative";
+  "user-read-playback-state user-read-currently-playing user-modify-playback-state playlist-read-private playlist-read-collaborative " +
+  "user-read-recently-played";
 
 function spotifyConfigured(env) {
   return !!(env.SPOTIFY_CLIENT_ID && env.SPOTIFY_CLIENT_SECRET && env.SPOTIFY_REFRESH_TOKEN);
@@ -376,6 +377,7 @@ async function spotifyLibrary(env) {
     const img = imgs.filter((i) => !i.width || i.width >= 120).pop() || imgs[0] || null;
     return { uri: pl.uri, name: pl.name, image: img ? img.url : null };
   });
+  const recents = await spotifyRecents(env, playlists);
   const devices = ((devs && devs.devices) || []).map((d) => ({
     id: d.id,
     name: d.name,
@@ -383,13 +385,64 @@ async function spotifyLibrary(env) {
     active: !!d.is_active,
     restricted: !!d.is_restricted || !d.id,
   }));
-  return { playlists, devices };
+  return { playlists, recents, devices };
+}
+
+// What you played from lately, like the Spotify app's "Recents": the playlists, albums
+// and artists behind your last 50 tracks, newest first, without repeats (8 at most).
+// A track played from Liked Songs or a queue counts as its album. Returns null when the
+// sign-in predates the user-read-recently-played permission (re-run /spotify/connect).
+function coverUrl(imgs) {
+  imgs = imgs || [];
+  const img = imgs.filter((i) => !i.width || i.width >= 120).pop() || imgs[0] || null;
+  return img ? img.url : null;
+}
+
+async function spotifyRecents(env, playlists) {
+  let played;
+  try {
+    played = await spotifyApi(env, "/me/player/recently-played?limit=50");
+  } catch (e) {
+    return null;
+  }
+  const seen = new Set(), picks = [];
+  for (const it of (played && played.items) || []) {
+    const t = it.track;
+    if (!t) continue;
+    const ctx = it.context && /^(playlist|album|artist)$/.test(it.context.type) ? it.context : null;
+    const uri = ctx ? ctx.uri : t.album && t.album.uri;
+    if (!uri || seen.has(uri)) continue;
+    seen.add(uri);
+    const kind = uri.split(":")[1];
+    picks.push({ uri, kind, album: kind === "album" && t.album && t.album.uri === uri ? t.album : null });
+    if (picks.length >= 8) break;
+  }
+  const mine = new Map(playlists.map((p) => [p.uri, p]));
+  const artistIds = picks.filter((p) => p.kind === "artist").map((p) => p.uri.split(":")[2]);
+  const artists = artistIds.length ? await spotifyApi(env, "/artists?ids=" + artistIds.join(",")).catch(() => null) : null;
+  const artistById = new Map(((artists && artists.artists) || []).filter(Boolean).map((a) => [a.id, a]));
+  const out = await Promise.all(picks.map(async (p) => {
+    const id = p.uri.split(":")[2];
+    if (p.kind === "playlist") {
+      if (mine.has(p.uri)) return { ...mine.get(p.uri), kind: "Playlist" };
+      // Someone else's playlist (or Spotify's): look it up; skip it if that's not allowed.
+      const pl = await spotifyApi(env, `/playlists/${id}?fields=name,images`).catch(() => null);
+      return pl ? { uri: p.uri, name: pl.name, image: coverUrl(pl.images), kind: "Playlist" } : null;
+    }
+    if (p.kind === "artist") {
+      const a = artistById.get(id);
+      return a ? { uri: p.uri, name: a.name, image: coverUrl(a.images), kind: "Artist" } : null;
+    }
+    const album = p.album || await spotifyApi(env, `/albums/${id}`).catch(() => null);
+    return album ? { uri: p.uri, name: album.name, image: coverUrl(album.images), kind: "Album" } : null;
+  }));
+  return out.filter(Boolean);
 }
 
 async function spotifyPlay(env, deviceId, uri) {
   if (!spotifyConfigured(env)) throw new Error("Spotify isn't configured");
   if (typeof deviceId !== "string" || !/^[\w-]+$/.test(deviceId)) throw new Error("pick a speaker first");
-  if (uri != null && (typeof uri !== "string" || !/^spotify:[a-z]+:[\w:.-]+$/i.test(uri))) throw new Error("bad playlist");
+  if (uri != null && (typeof uri !== "string" || !/^spotify:[a-z]+:[\w:.-]+$/i.test(uri))) throw new Error("bad playlist, album or artist");
   if (uri) {
     await spotifyApi(env, `/me/player/play?device_id=${encodeURIComponent(deviceId)}`, {
       method: "PUT",
