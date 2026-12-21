@@ -64,14 +64,14 @@
 //   [{"key":"bears","name":"Bears","emoji":"🐻","path":"football/nfl","id":"3"}]
 //   (logos come from ESPN; add "logo":"https://…" to a team to use your own image)
 
-const WORKER_VERSION = "2026-12-21.2";
+const WORKER_VERSION = "2026-12-21.4";
 const TODOIST = "https://api.todoist.com/api/v1";
 const SDM = "https://smartdevicemanagement.googleapis.com/v1";
 
 export default {
   async fetch(request, env) {
     const reply = (body, status = 200) => json(body, status, request);
-    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(request) });
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors() });
 
     // One-time Nest sign-in pages. They're opened in a normal browser (which can't
     // send the hub key) and only ever reveal a token to the person who just signed in.
@@ -190,28 +190,16 @@ export default {
 
 // ---------------------------------------------------------------- helpers
 
-function allowedOrigin(request) {
-  const origin = request && request.headers.get("Origin");
-  if (!origin) return null;
-  if (origin === "https://benmcbratney.github.io") return origin;
-  try {
-    const u = new URL(origin);
-    if ((u.protocol === "http:" || u.protocol === "https:") &&
-        (u.hostname === "localhost" || u.hostname === "127.0.0.1")) return origin;
-  } catch {}
-  return null;
-}
-
-function cors(request) {
-  const origin = allowedOrigin(request);
-  const headers = {
+function cors() {
+  // The hub key is the auth boundary; no cookies are used. Wildcard CORS keeps
+  // the wall iPad, office boards, custom-domain installs, and local previews
+  // working regardless of the exact Origin Safari/WebView sends.
+  return {
+    "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, X-Hub-Key",
     "Access-Control-Max-Age": "86400",
-    "Vary": "Origin",
   };
-  if (origin) headers["Access-Control-Allow-Origin"] = origin;
-  return headers;
 }
 
 function json(body, status = 200, request = null) {
@@ -221,7 +209,7 @@ function json(body, status = 200, request = null) {
       "Content-Type": "application/json",
       "Cache-Control": "no-store",
       "X-Hub-Worker-Version": WORKER_VERSION,
-      ...cors(request),
+      ...cors(),
     },
   });
 }
