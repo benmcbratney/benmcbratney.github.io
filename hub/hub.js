@@ -2868,8 +2868,6 @@
     });
   }
 
-  // Once Spotify is set up the card stays put, so there's always something to tap
-  // for the music picker; when nothing's playing it just says so.
   // The card only shows while something's loaded on Spotify (playing or paused). With
   // nothing playing it hides, and a 🎵 Music button in the footer opens the picker instead.
   function renderSpotify() {
@@ -2878,7 +2876,9 @@
     $("open-music").hidden = !spotify || show;
     if (!show) { forgetRender("spotify"); return; }
     if (unchangedRender("spotify", [
-      spotify.title, spotify.artist, spotify.album, spotify.art, spotify.playing, spotify.device,
+      spotify.title, spotify.artist, spotify.album, spotify.art, spotify.playing,
+      spotify.device, spotify.deviceId, spotify.volumePercent, spotify.supportsVolume,
+      spotify.shuffle, spotify.repeat, spotify.contextUri, spotify.uri,
     ])) {
       renderSpotifyProgress();
       return;
@@ -2889,6 +2889,13 @@
     $("spotify-card").classList.toggle("paused", !spotify.playing);
     $("sp-icon-play").style.display = spotify.playing ? "none" : "";
     $("sp-icon-pause").style.display = spotify.playing ? "" : "none";
+    $("sp-device").textContent = spotify.device ? "🔊 " + spotify.device : "";
+    $("sp-shuffle").classList.toggle("on", !!spotify.shuffle);
+    $("sp-repeat").classList.toggle("on", !!spotify.repeat && spotify.repeat !== "off");
+    $("sp-repeat").textContent = spotify.repeat === "track" ? "↻¹" : "↻";
+    var canVolume = !!spotify.supportsVolume && spotify.volumePercent != null;
+    $("sp-vol-down").disabled = $("sp-vol-up").disabled = !canVolume;
+    $("sp-volume").textContent = canVolume ? spotify.volumePercent + "%" : "";
     renderSpotifyProgress();
   }
 
@@ -2900,33 +2907,80 @@
     if (spotify.playing && ms > spotify.durationMs + 1500 && Date.now() - spotifyAt > 3000) loadSpotify();
   }
 
+  function sendSpotifyControl(body, optimistic) {
+    if (optimistic) optimistic();
+    renderSpotify();
+    if (!$("music").hidden) renderMusic();
+    if (demo) return Promise.resolve(true);
+    return api("/spotify/control", { method: "POST", body: body })
+      .then(function () { setTimeout(loadSpotify, 700); return true; })
+      .catch(function (e) {
+        setProblem("spotify", e.message);
+        if (!$("music").hidden) musicError("Spotify said no: " + e.message);
+        loadSpotify();
+        return false;
+      });
+  }
+
   function spotifyControl(action) {
     if (!spotify) return;
     if (action === "toggle") action = spotify.playing ? "pause" : "play";
-    // Show the change right away; the next poll confirms it.
-    if (action === "pause" || action === "play") {
-      spotify.progressMs += spotify.playing ? Date.now() - spotifyAt : 0;
-      spotifyAt = Date.now();
-      spotify.playing = action === "play";
-      renderSpotify();
-    }
-    if (demo) return;
-    api("/spotify/control", { method: "POST", body: { action: action } })
-      .then(function () { setTimeout(loadSpotify, 700); })
-      .catch(function (e) { setProblem("spotify", e.message); loadSpotify(); });
+    sendSpotifyControl({ action: action, deviceId: spotify.deviceId || undefined }, function () {
+      if (action === "pause" || action === "play") {
+        spotify.progressMs += spotify.playing ? Date.now() - spotifyAt : 0;
+        spotifyAt = Date.now();
+        spotify.playing = action === "play";
+      }
+    });
   }
   var spButtons = document.querySelectorAll("#spotify-card [data-sp]");
   for (var sb = 0; sb < spButtons.length; sb++) {
-    spButtons[sb].addEventListener("click", function (ev) { spotifyControl(ev.currentTarget.getAttribute("data-sp")); });
+    spButtons[sb].addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      spotifyControl(ev.currentTarget.getAttribute("data-sp"));
+    });
   }
+  $("sp-shuffle").addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    if (!spotify) return;
+    var next = !spotify.shuffle;
+    sendSpotifyControl({ action: "shuffle", state: next, deviceId: spotify.deviceId || undefined }, function () {
+      spotify.shuffle = next;
+    });
+  });
+  $("sp-repeat").addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    if (!spotify) return;
+    var next = spotify.repeat === "off" ? "context" : spotify.repeat === "context" ? "track" : "off";
+    sendSpotifyControl({ action: "repeat", state: next, deviceId: spotify.deviceId || undefined }, function () {
+      spotify.repeat = next;
+    });
+  });
+  function stepSpotifyVolume(delta) {
+    if (!spotify || spotify.volumePercent == null) return;
+    var next = Math.max(0, Math.min(100, spotify.volumePercent + delta));
+    sendSpotifyControl({ action: "volume", volumePercent: next, deviceId: spotify.deviceId || undefined }, function () {
+      spotify.volumePercent = next;
+      syncMusicVolume(next);
+    });
+  }
+  $("sp-vol-down").addEventListener("click", function (ev) { ev.stopPropagation(); stepSpotifyVolume(-10); });
+  $("sp-vol-up").addEventListener("click", function (ev) { ev.stopPropagation(); stepSpotifyVolume(10); });
 
   // ------------------------------------------------------------- music picker
-  // Tap the Spotify card: pick a speaker ("Play on"), then something you played recently
-  // (playlists, albums and artists) or one of your playlists.
+  // Tap the Spotify card: pick a speaker or speaker group ("Play on"), then
+  // something recent, a recent song, Liked Songs, or a playlist. Spotify's API
+  // accepts only one Connect target; Alexa/Google/Sonos groups are that target.
 
-  var library = null;       // { playlists, recents, devices } from the Worker
-  var musicDevice = null;   // chosen speaker id
+  var library = null;       // { playlists, recents, recentTracks, likedSongs, devices } from the Worker
+  var musicDevice = null;   // chosen speaker/group id
   var musicBusy = null;     // playlist uri or device id being sent
+  var musicQuery = "";
+  var musicVolumeTimer = null;
+  var musicPins = [];
+  try { musicPins = JSON.parse(localStorage.getItem("homehub.musicPins") || "[]") || []; } catch (e) { musicPins = []; }
+  var rememberedMusicDevice = null;
+  try { rememberedMusicDevice = localStorage.getItem("homehub.musicDevice"); } catch (e) {}
   var DEVICE_ICONS = { Computer: "💻", Smartphone: "📱", Tablet: "📱", Speaker: "🔊", TV: "📺", CastAudio: "🔊",
     CastVideo: "📺", AVR: "📻", STB: "📺", AudioDongle: "🔌", GameConsole: "🎮", Automobile: "🚗" };
 
@@ -2934,7 +2988,7 @@
     unlockAudio();
     $("music").hidden = false;
     $("music-error").hidden = true;
-    loadLibrary();
+    loadLibrary(false);
   }
   function closeMusic() { $("music").hidden = true; }
 
@@ -2944,29 +2998,95 @@
     e.hidden = !msg;
   }
 
-  function loadLibrary() {
+  function selectedMusicDevice() {
+    if (!library) return null;
+    return library.devices.filter(function (d) { return d.id === musicDevice; })[0] || null;
+  }
+
+  function deviceRank(d) {
+    var name = String(d.name || "").toLowerCase();
+    return (d.active ? 0 : 100) +
+      (d.id === rememberedMusicDevice ? 0 : 20) +
+      (d.likelyGroup ? 0 : 10) +
+      (/kitchen/.test(name) ? 0 : 5);
+  }
+
+  function loadLibrary(force) {
     if (!library) renderMusic(); // "Loading…"
-    var p = demo ? Promise.resolve(demoLibrary()) : api("/spotify/library");
+    var p = demo ? Promise.resolve(demoLibrary()) : api("/spotify/library" + (force ? "?refresh=1" : ""));
     $("music-refresh").classList.add("spin");
     return p.then(function (data) {
       library = data;
+      library.devices = (library.devices || []).slice().sort(function (a, b) {
+        return deviceRank(a) - deviceRank(b) || String(a.name).localeCompare(String(b.name));
+      });
       var ids = library.devices.map(function (d) { return d.id; });
       if (ids.indexOf(musicDevice) < 0) {
+        var remembered = library.devices.filter(function (d) { return d.id === rememberedMusicDevice && !d.restricted; })[0];
         var active = library.devices.filter(function (d) { return d.active; })[0];
-        musicDevice = active ? active.id : null;
+        var kitchen = library.devices.filter(function (d) { return /kitchen/i.test(d.name) && !d.restricted; })[0];
+        musicDevice = remembered ? remembered.id : active ? active.id : kitchen ? kitchen.id : null;
       }
       renderMusic();
+      if (library.warnings && library.warnings.length) musicError(library.warnings.join(" "));
     }).catch(function (e) {
       musicError("Couldn't load your music: " + e.message +
         (/403|scope|Insufficient/i.test(e.message) ? " — re-run /spotify/connect to allow playlists." : ""));
     }).then(function () { $("music-refresh").classList.remove("spin"); });
   }
 
+  function musicMatches(item) {
+    if (!musicQuery) return true;
+    var hay = [item.name, item.artist, item.album, item.owner, item.kind].join(" ").toLowerCase();
+    return musicQuery.toLowerCase().split(/\s+/).every(function (word) { return hay.indexOf(word) >= 0; });
+  }
+
+  function syncMusicVolume(volume) {
+    var input = $("music-volume");
+    if (input && document.activeElement !== input) input.value = volume;
+    $("music-volume-value").textContent = volume + "%";
+    var device = selectedMusicDevice();
+    if (device) device.volumePercent = volume;
+  }
+
+  function renderMusicControls() {
+    var device = selectedMusicDevice();
+    var show = !!(spotify && spotify.active);
+    $("music-controls").hidden = !show;
+    if (!show) return;
+    $("music-shuffle").classList.toggle("on", !!spotify.shuffle);
+    $("music-repeat").classList.toggle("on", !!spotify.repeat && spotify.repeat !== "off");
+    $("music-repeat").textContent = spotify.repeat === "track" ? "↻ Repeat one" : "↻ Repeat";
+    var volume = device && device.volumePercent != null ? device.volumePercent : spotify.volumePercent;
+    var canVolume = !!(device ? device.supportsVolume : spotify.supportsVolume) && volume != null;
+    $("music-volume-wrap").hidden = !canVolume;
+    if (canVolume) syncMusicVolume(volume);
+  }
+
+  function renderMusicRow(boxId, labelId, items, emptyText) {
+    var box = $(boxId), label = $(labelId);
+    box.innerHTML = "";
+    var hide = items === undefined;
+    box.hidden = label.hidden = hide;
+    if (hide) return;
+    var visible = (items || []).filter(musicMatches);
+    box.style.display = visible.length ? "" : "block";
+    if (!visible.length) {
+      box.appendChild(el("div", "music-note", musicQuery ? "No matches." : emptyText));
+      return;
+    }
+    visible.forEach(function (item) { box.appendChild(musicTile(item)); });
+  }
+
   function renderMusic() {
     var devBox = $("music-devices"), plBox = $("music-playlists");
     devBox.innerHTML = "";
     plBox.innerHTML = "";
-    if (!library) { plBox.appendChild(el("div", "music-note", "Loading…")); return; }
+    if (!library) {
+      plBox.appendChild(el("div", "music-note", "Loading…"));
+      $("music-controls").hidden = true;
+      return;
+    }
 
     if (!library.devices.length) {
       devBox.appendChild(el("div", "music-note",
@@ -2976,42 +3096,96 @@
       var b = el("button", "music-dev" + (d.id === musicDevice ? " on" : "") + (musicBusy === d.id ? " busy" : ""));
       b.type = "button";
       b.disabled = d.restricted;
-      b.appendChild(el("span", "music-dev-icon", DEVICE_ICONS[d.type] || "🔈"));
+      b.appendChild(el("span", "music-dev-icon", d.likelyGroup ? "🔊🔊" : DEVICE_ICONS[d.type] || "🔈"));
       b.appendChild(el("span", null, d.name));
+      if (d.likelyGroup) b.appendChild(el("span", "music-dev-group", "Group"));
       if (d.active) b.appendChild(el("span", "music-dev-live", "playing"));
       b.addEventListener("click", function () { pickDevice(d); });
       devBox.appendChild(b);
     });
+    renderMusicControls();
 
-    // Recently played: hidden on an older Worker (no recents at all); a how-to note when
-    // the Spotify sign-in predates the recently-played permission (recents: null).
-    var recBox = $("music-recents");
-    recBox.innerHTML = "";
-    var hideRecents = library.recents === undefined;
-    recBox.hidden = $("music-recents-label").hidden = hideRecents;
-    recBox.style.display = hideRecents ? "" : library.recents && library.recents.length ? "" : "block"; // a note, not a row of tiles
     if (library.recents === null) {
-      recBox.appendChild(el("div", "music-note", "To see recents here, reconnect Spotify once: open your Worker's /spotify/connect page and update SPOTIFY_REFRESH_TOKEN."));
-    } else if (library.recents && !library.recents.length) {
-      recBox.appendChild(el("div", "music-note", "Nothing played lately."));
+      var recBox = $("music-recents");
+      recBox.innerHTML = "";
+      recBox.hidden = $("music-recents-label").hidden = false;
+      recBox.style.display = "block";
+      recBox.appendChild(el("div", "music-note",
+        "To see recents and Liked Songs here, reconnect Spotify once: open your Worker's /spotify/connect page and update SPOTIFY_REFRESH_TOKEN."));
+      $("music-songs").hidden = $("music-songs-label").hidden = true;
+    } else {
+      renderMusicRow("music-recents", "music-recents-label", library.recents, "Nothing played lately.");
+      renderMusicRow("music-songs", "music-songs-label", library.recentTracks, "No recent songs.");
     }
-    (library.recents || []).forEach(function (it) { recBox.appendChild(musicTile(it)); });
 
-    if (!library.playlists.length) plBox.appendChild(el("div", "music-note", "No playlists found on this Spotify account."));
-    library.playlists.forEach(function (pl) { plBox.appendChild(musicTile(pl)); });
+    var playlists = (library.playlists || []).slice().sort(function (a, b) {
+      var ap = musicPins.indexOf(a.uri), bp = musicPins.indexOf(b.uri);
+      if (ap >= 0 || bp >= 0) return (ap < 0 ? 999 : ap) - (bp < 0 ? 999 : bp);
+      return String(a.name).localeCompare(String(b.name));
+    });
+    var tiles = [];
+    if (library.likedSongs && library.likedSongs.available) tiles.push(library.likedSongs);
+    tiles = tiles.concat(playlists).filter(musicMatches);
+    if (!tiles.length) {
+      plBox.appendChild(el("div", "music-note", musicQuery ? "No playlist matches." : "No playlists found on this Spotify account."));
+    }
+    tiles.forEach(function (pl) { plBox.appendChild(musicTile(pl, true)); });
+    if (library.likedSongs && library.likedSongs.needsReconnect && !musicQuery) {
+      plBox.appendChild(el("div", "music-note",
+        "Liked Songs needs one Spotify reconnect: open your Worker's /spotify/connect page and update SPOTIFY_REFRESH_TOKEN."));
+    }
   }
 
-  // A cover tile for a playlist, album or artist; tap it to play on the chosen speaker.
-  function musicTile(pl) {
-    var b = el("button", "music-pl" + (musicBusy === pl.uri ? " busy" : ""));
+  function musicSubtitle(item) {
+    if (item.kind === "Song") return item.artist || item.album || "Song";
+    if (item.kind === "Album") return item.artist ? "Album · " + item.artist : "Album";
+    if (item.kind === "Liked Songs") return item.totalTracks != null ? item.totalTracks + " songs" : "Liked Songs";
+    if (item.kind === "Playlist") {
+      var bits = [];
+      if (musicPins.indexOf(item.uri) >= 0) bits.push("Pinned");
+      if (item.totalTracks != null) bits.push(item.totalTracks + " songs");
+      else if (item.owner) bits.push(item.owner);
+      return bits.join(" · ") || "Playlist";
+    }
+    return item.kind || "";
+  }
+
+  // A cover tile for a playlist, album, artist, song, or Liked Songs.
+  function musicTile(pl, pinnable) {
+    var playing = !!(spotify && spotify.active && (spotify.contextUri === pl.uri || spotify.uri === pl.uri));
+    var b = el("button", "music-pl" + (musicBusy === pl.uri ? " busy" : "") + (playing ? " playing" : ""));
     b.type = "button";
-    var cover = el("div", "music-cover" + (pl.kind === "Artist" ? " artist" : ""), pl.image ? null : pl.kind === "Artist" ? "🎤" : pl.kind === "Album" ? "💿" : "🎵");
+    var cover = el("div", "music-cover" + (pl.kind === "Artist" ? " artist" : ""),
+      pl.image ? null : pl.kind === "Artist" ? "🎤" : pl.kind === "Album" ? "💿" : pl.kind === "Liked Songs" ? "♥" : pl.kind === "Song" ? "🎵" : "🎵");
     if (pl.image) cover.style.backgroundImage = "url(\"" + pl.image + "\")";
     b.appendChild(cover);
+    if (playing) b.appendChild(el("span", "music-playing-badge", "Playing"));
+    if (pinnable && pl.kind === "Playlist") {
+      var pinned = musicPins.indexOf(pl.uri) >= 0;
+      var pin = el("span", "music-pin" + (pinned ? " on" : ""), "📌");
+      pin.setAttribute("role", "button");
+      pin.setAttribute("aria-label", pinned ? "Unpin playlist" : "Pin playlist");
+      pin.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        toggleMusicPin(pl.uri);
+      });
+      b.appendChild(pin);
+    }
     b.appendChild(el("div", "music-pl-name", pl.name));
-    if (pl.kind) b.appendChild(el("div", "music-kind", pl.kind));
+    var subtitle = musicSubtitle(pl);
+    if (subtitle) b.appendChild(el("div", "music-kind", subtitle));
     b.addEventListener("click", function () { playPlaylist(pl); });
     return b;
+  }
+
+  function toggleMusicPin(uri) {
+    var i = musicPins.indexOf(uri);
+    if (i >= 0) musicPins.splice(i, 1);
+    else musicPins.unshift(uri);
+    musicPins = musicPins.slice(0, 24);
+    try { localStorage.setItem("homehub.musicPins", JSON.stringify(musicPins)); } catch (e) {}
+    renderMusic();
   }
 
   function musicSend(body, busyKey) {
@@ -3038,6 +3212,8 @@
   function pickDevice(d) {
     if (musicBusy) return;
     musicDevice = d.id;
+    rememberedMusicDevice = d.id;
+    try { localStorage.setItem("homehub.musicDevice", d.id); } catch (e) {}
     musicError("");
     // Something's already playing somewhere else? Move it over.
     if (spotify && spotify.active && !d.active) musicSend({ deviceId: d.id }, d.id);
@@ -3053,36 +3229,77 @@
   }
 
   $("spotify-card").addEventListener("click", function (ev) {
-    if (!ev.target.closest(".sp-ctrl")) openMusic();
+    if (!ev.target.closest(".sp-ctrl") && !ev.target.closest(".sp-meta")) openMusic();
   });
   $("music-done").addEventListener("click", closeMusic);
   $("open-music").addEventListener("click", openMusic);
-  $("music-refresh").addEventListener("click", function () { loadLibrary(); });
+  $("music-refresh").addEventListener("click", function () { loadLibrary(true); });
+  $("music-search").addEventListener("input", function (ev) {
+    musicQuery = ev.target.value.trim();
+    renderMusic();
+  });
+  $("music-shuffle").addEventListener("click", function () {
+    if (!spotify) return;
+    var next = !spotify.shuffle;
+    sendSpotifyControl({ action: "shuffle", state: next, deviceId: musicDevice || spotify.deviceId || undefined }, function () {
+      spotify.shuffle = next;
+    });
+  });
+  $("music-repeat").addEventListener("click", function () {
+    if (!spotify) return;
+    var next = spotify.repeat === "off" ? "context" : spotify.repeat === "context" ? "track" : "off";
+    sendSpotifyControl({ action: "repeat", state: next, deviceId: musicDevice || spotify.deviceId || undefined }, function () {
+      spotify.repeat = next;
+    });
+  });
+  $("music-volume").addEventListener("input", function (ev) {
+    var volume = Number(ev.target.value);
+    $("music-volume-value").textContent = volume + "%";
+    clearTimeout(musicVolumeTimer);
+    musicVolumeTimer = setTimeout(function () {
+      sendSpotifyControl({ action: "volume", volumePercent: volume, deviceId: musicDevice || (spotify && spotify.deviceId) || undefined }, function () {
+        if (spotify) spotify.volumePercent = volume;
+        syncMusicVolume(volume);
+      });
+    }, 250);
+  });
 
   function demoLibrary() {
     var names = ["Saturday Morning", "Dinner Jazz", "Kids Dance Party", "Bears Game Day", "Chill Sunday", "Road Trip",
       "Focus", "90s Hits", "Christmas Classics", "Lullabies"];
     return {
-      playlists: names.map(function (n, i) { return { uri: "spotify:playlist:demo" + i, name: n, image: null }; }),
+      playlists: names.map(function (n, i) {
+        return { uri: "spotify:playlist:demo" + i, name: n, image: null, kind: "Playlist", totalTracks: 24 + i };
+      }),
+      likedSongs: { available: true, uri: "spotify:collection:tracks", name: "Liked Songs", image: null, kind: "Liked Songs", totalTracks: 428 },
       recents: [
-        { uri: "spotify:playlist:demo2", name: "Kids Dance Party", image: null, kind: "Playlist" },
-        { uri: "spotify:album:demoA", name: "A Charlie Brown Christmas", image: null, kind: "Album" },
+        { uri: "spotify:playlist:demo2", name: "Kids Dance Party", image: null, kind: "Playlist", totalTracks: 26 },
+        { uri: "spotify:album:demoA", name: "A Charlie Brown Christmas", image: null, kind: "Album", artist: "Vince Guaraldi Trio" },
         { uri: "spotify:artist:demoB", name: "The Beatles", image: null, kind: "Artist" },
-        { uri: "spotify:playlist:demo8", name: "Christmas Classics", image: null, kind: "Playlist" },
-        { uri: "spotify:album:demoC", name: "Encanto", image: null, kind: "Album" },
-        { uri: "spotify:playlist:demo4", name: "Chill Sunday", image: null, kind: "Playlist" },
+        { uri: "spotify:playlist:demo8", name: "Christmas Classics", image: null, kind: "Playlist", totalTracks: 32 },
+        { uri: "spotify:album:demoC", name: "Encanto", image: null, kind: "Album", artist: "Cast" },
+        { uri: "spotify:playlist:demo4", name: "Chill Sunday", image: null, kind: "Playlist", totalTracks: 28 },
+      ],
+      recentTracks: [
+        { uri: "spotify:track:demo1", name: "Sweet Home Chicago", artist: "The Blues Brothers", image: null, kind: "Song" },
+        { uri: "spotify:track:demo2", name: "Levels", artist: "Avicii", image: null, kind: "Song" },
+        { uri: "spotify:track:demo3", name: "Espresso", artist: "Sabrina Carpenter", image: null, kind: "Song" },
       ],
       devices: [
-        { id: "d1", name: "Kitchen Echo", type: "Speaker", active: true, restricted: false },
-        { id: "d2", name: "Living Room TV", type: "TV", active: false, restricted: false },
-        { id: "d3", name: "Ben's iPhone", type: "Smartphone", active: false, restricted: false },
+        { id: "d1", name: "Kitchen Echo", type: "Speaker", active: true, restricted: false, volumePercent: 45, supportsVolume: true },
+        { id: "d2", name: "Downstairs Group", type: "Speaker", active: false, restricted: false, volumePercent: 40, supportsVolume: true, likelyGroup: true },
+        { id: "d3", name: "Living Room TV", type: "TV", active: false, restricted: false, volumePercent: null, supportsVolume: false },
+        { id: "d4", name: "Ben's iPhone", type: "Smartphone", active: false, restricted: false, volumePercent: 70, supportsVolume: true },
       ],
+      warnings: [],
     };
   }
 
   function demoSpotify() {
     return { demo: true, active: true, playing: true, title: "Sweet Home Chicago", artist: "The Blues Brothers",
-      art: null, progressMs: 72000, durationMs: 330000 };
+      album: "The Blues Brothers", art: null, progressMs: 72000, durationMs: 330000,
+      device: "Kitchen Echo", deviceId: "d1", volumePercent: 45, supportsVolume: true,
+      shuffle: false, repeat: "off", contextUri: "spotify:playlist:demo2", uri: "spotify:track:demo1" };
   }
 
   // ------------------------------------------------------------- settings modal
@@ -3091,6 +3308,27 @@
     var f = $("settings-form");
     for (var k in DEFAULTS) if (f.elements[k]) f.elements[k].value = settings[k];
     $("settings").hidden = false;
+    var version = $("worker-version");
+    if (demo || !settings.workerUrl) {
+      version.textContent = "Hub " + (window.HUB_VERSION || "unknown") + " · demo data";
+      return;
+    }
+    version.textContent = "Hub " + (window.HUB_VERSION || "unknown") + " · checking Worker…";
+    api("/health").then(function (health) {
+      var configured = health.configured || {};
+      var bits = [];
+      if (configured.spotify) bits.push("Spotify");
+      if (configured.nest) bits.push("Nest");
+      if (configured.todoist) bits.push("Todoist");
+      if (configured.calendars) bits.push(configured.calendars + " calendar" + (configured.calendars === 1 ? "" : "s"));
+      version.textContent = "Hub " + (window.HUB_VERSION || "unknown") + " · Worker " + (health.version || "unknown") +
+        (bits.length ? " · " + bits.join(", ") : "");
+      if (health.tokenRotationPending && (health.tokenRotationPending.spotify || health.tokenRotationPending.nest)) {
+        version.textContent += " · reconnect Spotify/Nest soon to refresh its token";
+      }
+    }).catch(function () {
+      version.textContent = "Hub " + (window.HUB_VERSION || "unknown") + " · Worker version unavailable (older Worker?)";
+    });
   }
   $("open-settings").addEventListener("click", openSettings);
   $("settings-cancel").addEventListener("click", function () { $("settings").hidden = true; });

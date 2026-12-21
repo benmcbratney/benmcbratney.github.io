@@ -47,8 +47,9 @@
 //   GET  /nest/connect    (browser, no key) start Google sign-in
 //   GET  /nest/callback   (browser, no key) shows the refresh token to save
 //   GET  /spotify                      now playing (null when Spotify isn't configured)
-//   POST /spotify/control {"action": "play"|"pause"|"next"|"previous"}
-//   GET  /spotify/library              your playlists, recently played, + Spotify Connect speakers
+//   POST /spotify/control {"action": "play"|"pause"|"next"|"previous"|"volume"|"shuffle"|"repeat", ...}
+//   GET  /health                       deployed Worker version + configured integrations
+//   GET  /spotify/library              playlists, recents, recent songs, Liked Songs, + speakers
 //   POST /spotify/play    {"deviceId": "...", "uri": "spotify:playlist:…"}   (uri optional: just move playback)
 //   GET  /spotify/connect, /spotify/callback   (browser, no key) one-time sign-in
 //   GET  /sports                       last/live/next game for each team (ESPN's free feeds)
@@ -63,12 +64,14 @@
 //   [{"key":"bears","name":"Bears","emoji":"🐻","path":"football/nfl","id":"3"}]
 //   (logos come from ESPN; add "logo":"https://…" to a team to use your own image)
 
+const WORKER_VERSION = "2026-12-21.2";
 const TODOIST = "https://api.todoist.com/api/v1";
 const SDM = "https://smartdevicemanagement.googleapis.com/v1";
 
 export default {
   async fetch(request, env) {
-    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors() });
+    const reply = (body, status = 200) => json(body, status, request);
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(request) });
 
     // One-time Nest sign-in pages. They're opened in a normal browser (which can't
     // send the hub key) and only ever reveal a token to the person who just signed in.
@@ -78,18 +81,21 @@ export default {
     if (path === "/spotify/connect") return spotifyConnect(request, env);
     if (path === "/spotify/callback") return spotifyCallback(request, env);
 
-    if (!env.HUB_KEY || request.headers.get("X-Hub-Key") !== env.HUB_KEY) {
-      return json({ error: "unauthorized" }, 401);
+    if (!env.HUB_KEY || !timingSafeEqual(request.headers.get("X-Hub-Key") || "", env.HUB_KEY)) {
+      return reply({ error: "unauthorized" }, 401);
     }
 
     const url = new URL(request.url);
     try {
+      if (url.pathname === "/health" && request.method === "GET") {
+        return reply(health(env));
+      }
       if (url.pathname === "/calendar" && request.method === "GET") {
         const days = clamp(parseInt(url.searchParams.get("days") || "7", 10), 1, 31);
         const forTv = url.searchParams.get("for") === "tv";
         const list = forTv ? tvCalendarList(env) : null;
         const key = `calendar:${forTv ? "tv" : "family"}:${days}:${localDateKey(env)}`;
-        return json(await cachedJson(key, 2 * 60e3, () => calendar(env, days, null, list), {
+        return reply(await cachedJson(key, 2 * 60e3, () => calendar(env, days, null, list), {
           staleMs: 30 * 60e3,
           // If every feed failed, keep serving the last good calendar instead of
           // replacing it with an empty one for the next cache window.
@@ -98,98 +104,239 @@ export default {
       }
       if (url.pathname === "/countdowns" && request.method === "GET") {
         const key = `countdowns:${localDateKey(env)}`;
-        return json(await cachedJson(key, 5 * 60e3, () => countdowns(env), {
+        return reply(await cachedJson(key, 5 * 60e3, () => countdowns(env), {
           staleMs: 60 * 60e3,
           reject: (value) => value.errors && value.errors.length && !value.events.length,
         }));
       }
       if (url.pathname === "/todoist/lists" && request.method === "GET") {
-        return json(await todoistLists(env));
+        return reply(await todoistLists(env));
       }
       if (url.pathname === "/todoist/close" && request.method === "POST") {
-        const { id } = await request.json();
+        const { id } = await readJson(request);
+        if (typeof id !== "string" || !/^[\w-]{1,100}$/.test(id)) return reply({ error: "bad task id" }, 400);
         await todoist(env, `/tasks/${encodeURIComponent(id)}/close`, { method: "POST" });
-        return json({ ok: true });
+        return reply({ ok: true });
       }
       if (url.pathname === "/todoist/add" && request.method === "POST") {
-        const { list, content } = await request.json();
-        if (!content || !String(content).trim()) return json({ error: "empty" }, 400);
+        const { list, content } = await readJson(request);
+        if (!["chores", "grocery"].includes(list)) return reply({ error: "bad list" }, 400);
+        if (typeof content !== "string" || !content.trim() || content.trim().length > 500) return reply({ error: "empty or too long" }, 400);
         const projects = await projectIds(env);
         const project_id = list === "grocery" ? projects.grocery : projects.chores;
-        if (!project_id) return json({ error: "project not found" }, 404);
+        if (!project_id) return reply({ error: "project not found" }, 404);
         const task = await todoist(env, "/tasks", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ content: String(content).trim(), project_id }),
+          body: JSON.stringify({ content: content.trim(), project_id }),
         });
-        return json(trimTask(task));
+        return reply(trimTask(task));
       }
       if (url.pathname === "/sports" && request.method === "GET") {
-        return json(await sports(env));
+        return reply(await cachedJson("sports", 45e3, () => sports(env), { staleMs: 10 * 60e3 }));
       }
       if (url.pathname === "/news" && request.method === "GET") {
-        return json(await news(env));
+        return reply(await cachedJson("news", 10 * 60e3, () => news(env), { staleMs: 60 * 60e3 }));
       }
       if (url.pathname === "/headlines" && request.method === "GET") {
-        return json(await headlines(env));
+        return reply(await cachedJson("headlines", 10 * 60e3, () => headlines(env), { staleMs: 60 * 60e3 }));
       }
       if (url.pathname === "/family" && request.method === "GET") {
-        return json({ family: family(env), kidsQuickAdd: kidsQuickAdd(env) });
+        return reply({ family: family(env), kidsQuickAdd: kidsQuickAdd(env) });
       }
       if (url.pathname === "/spotify" && request.method === "GET") {
-        return json({ spotify: await cachedSpotifyNow(env) });
+        return reply({ spotify: await cachedSpotifyNow(env) });
       }
       if (url.pathname === "/spotify/library" && request.method === "GET") {
-        return json(await spotifyLibrary(env));
+        return reply(await spotifyLibrary(env, url.searchParams.get("refresh") === "1"));
       }
       if (url.pathname === "/spotify/play" && request.method === "POST") {
-        const { deviceId, uri } = await request.json();
+        const { deviceId, uri } = await readJson(request);
         await spotifyPlay(env, deviceId, uri);
         invalidateCache("spotify:now");
-        return json({ ok: true });
+        return reply({ ok: true });
       }
       if (url.pathname === "/spotify/control" && request.method === "POST") {
-        const { action } = await request.json();
-        await spotifyControl(env, action);
+        const body = await readJson(request);
+        await spotifyControl(env, body);
         invalidateCache("spotify:now");
-        return json({ ok: true });
+        return reply({ ok: true });
       }
       if (url.pathname === "/nest" && request.method === "GET") {
-        return json({ thermostats: await nestThermostats(env) });
+        const thermostats = nestConfigured(env)
+          ? await cachedJson("nest", 75e3, () => nestThermostats(env), { staleMs: 10 * 60e3 })
+          : null;
+        return reply({ thermostats });
       }
       if (url.pathname === "/nest/set" && request.method === "POST") {
-        const { id, heatC, coolC } = await request.json();
+        const { id, heatC, coolC } = await readJson(request);
         await nestSetpoint(env, id, heatC, coolC);
-        return json({ ok: true });
+        invalidateCache("nest");
+        return reply({ ok: true });
       }
       if (url.pathname === "/nest/mode" && request.method === "POST") {
-        const { id, mode } = await request.json();
+        const { id, mode } = await readJson(request);
         await nestMode(env, id, mode);
-        return json({ ok: true });
+        invalidateCache("nest");
+        return reply({ ok: true });
       }
-      return json({ error: "not found" }, 404);
+      return reply({ error: "not found" }, 404);
     } catch (err) {
-      return json({ error: String(err && err.message || err) }, 502);
+      const status = err && Number.isInteger(err.httpStatus) ? err.httpStatus : 502;
+      return reply({ error: String(err && err.message || err) }, status);
     }
   },
 };
 
 // ---------------------------------------------------------------- helpers
 
-function cors() {
-  return {
-    "Access-Control-Allow-Origin": "*",
+function allowedOrigin(request) {
+  const origin = request && request.headers.get("Origin");
+  if (!origin) return null;
+  if (origin === "https://benmcbratney.github.io") return origin;
+  try {
+    const u = new URL(origin);
+    if ((u.protocol === "http:" || u.protocol === "https:") &&
+        (u.hostname === "localhost" || u.hostname === "127.0.0.1")) return origin;
+  } catch {}
+  return null;
+}
+
+function cors(request) {
+  const origin = allowedOrigin(request);
+  const headers = {
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, X-Hub-Key",
     "Access-Control-Max-Age": "86400",
+    "Vary": "Origin",
+  };
+  if (origin) headers["Access-Control-Allow-Origin"] = origin;
+  return headers;
+}
+
+function json(body, status = 200, request = null) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      "X-Hub-Worker-Version": WORKER_VERSION,
+      ...cors(request),
+    },
+  });
+}
+
+function timingSafeEqual(a, b) {
+  const left = String(a || ""), right = String(b || "");
+  let diff = left.length ^ right.length;
+  const len = Math.max(left.length, right.length);
+  for (let i = 0; i < len; i++) {
+    diff |= (left.charCodeAt(i % Math.max(1, left.length)) || 0) ^
+      (right.charCodeAt(i % Math.max(1, right.length)) || 0);
+  }
+  return diff === 0;
+}
+
+async function readJson(request) {
+  const type = request.headers.get("Content-Type") || "";
+  if (type && !/^application\/json\b/i.test(type)) {
+    const err = new Error("expected JSON");
+    err.httpStatus = 400;
+    throw err;
+  }
+  try {
+    const body = await request.json();
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("bad JSON body");
+    return body;
+  } catch {
+    const err = new Error("bad JSON body");
+    err.httpStatus = 400;
+    throw err;
+  }
+}
+
+function health(env) {
+  let calendars = 0, workCalendarsCount = 0;
+  try { calendars = JSON.parse(env.CALENDARS || "[]").length; } catch {}
+  try { workCalendarsCount = workCalendars(env).length; } catch {}
+  return {
+    ok: true,
+    version: WORKER_VERSION,
+    timezone: env.HOME_TZ || "America/Chicago",
+    configured: {
+      todoist: !!env.TODOIST_TOKEN,
+      calendars,
+      workCalendars: workCalendarsCount,
+      family: !!env.FAMILY,
+      nest: nestConfigured(env),
+      spotify: spotifyConfigured(env),
+    },
+    cacheEntries: responseCache.size,
+    tokenRotationPending: {
+      spotify: !!spotifyTokenRotationPending,
+      nest: !!nestTokenRotationPending,
+    },
   };
 }
 
-function json(body, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...cors() },
-  });
+// Upstream fetch with a bounded wait. Idempotent GETs get one retry on a
+// network failure, 429, or 5xx; writes are never replayed automatically.
+async function fetchUpstream(url, init = {}, options = {}) {
+  const method = String(init.method || "GET").toUpperCase();
+  const retryable = options.retry !== false && (method === "GET" || method === "HEAD");
+  const timeoutMs = options.timeoutMs || 8000;
+  let lastError = null;
+  for (let attempt = 0; attempt < (retryable ? 2 : 1); attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { ...init, signal: controller.signal });
+      if (!retryable || attempt > 0 || !(res.status === 429 || res.status >= 500)) return res;
+      const retryAfter = Number(res.headers.get("Retry-After"));
+      const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(2000, retryAfter * 1000)
+        : 350;
+      await res.arrayBuffer().catch(() => null);
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    } catch (err) {
+      lastError = err && err.name === "AbortError"
+        ? new Error(`upstream timed out after ${Math.round(timeoutMs / 1000)}s`)
+        : err;
+      if (!retryable || attempt > 0) throw lastError;
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError || new Error("upstream request failed");
+}
+
+function base64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+async function oauthState(env, service) {
+  const secret = env.HUB_KEY || env.SPOTIFY_CLIENT_SECRET || env.NEST_CLIENT_SECRET || "home-hub";
+  const payload = `${service}.${Date.now() + 10 * 60e3}.${crypto.randomUUID()}`;
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
+  return `${payload}.${base64Url(new Uint8Array(sig))}`;
+}
+
+async function verifyOauthState(env, service, state) {
+  const parts = String(state || "").split(".");
+  if (parts.length !== 4 || parts[0] !== service || Number(parts[1]) < Date.now()) return false;
+  const secret = env.HUB_KEY || env.SPOTIFY_CLIENT_SECRET || env.NEST_CLIENT_SECRET || "home-hub";
+  const payload = parts.slice(0, 3).join(".");
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
+  return timingSafeEqual(parts[3], base64Url(new Uint8Array(sig)));
 }
 
 function clamp(n, lo, hi) {
@@ -288,7 +435,7 @@ function localDateKey(env) {
 // ---------------------------------------------------------------- Todoist
 
 async function todoist(env, path, init = {}) {
-  const res = await fetch(TODOIST + path, {
+  const res = await fetchUpstream(TODOIST + path, {
     ...init,
     headers: { Authorization: `Bearer ${env.TODOIST_TOKEN}`, ...(init.headers || {}) },
   });
@@ -356,7 +503,7 @@ async function todoistLists(env) {
 
 const SPOTIFY_SCOPES =
   "user-read-playback-state user-read-currently-playing user-modify-playback-state playlist-read-private playlist-read-collaborative " +
-  "user-read-recently-played";
+  "user-read-recently-played user-library-read";
 
 function spotifyConfigured(env) {
   return !!(env.SPOTIFY_CLIENT_ID && env.SPOTIFY_CLIENT_SECRET && env.SPOTIFY_REFRESH_TOKEN);
@@ -366,7 +513,7 @@ function spotifyBasicAuth(env) {
   return "Basic " + btoa(`${env.SPOTIFY_CLIENT_ID}:${env.SPOTIFY_CLIENT_SECRET || ""}`);
 }
 
-function spotifyConnect(request, env) {
+async function spotifyConnect(request, env) {
   if (!env.SPOTIFY_CLIENT_ID) {
     return html("<h2>Almost there</h2><p>Add <code>SPOTIFY_CLIENT_ID</code> and <code>SPOTIFY_CLIENT_SECRET</code> to the Worker first.</p>", 400);
   }
@@ -376,6 +523,7 @@ function spotifyConnect(request, env) {
     response_type: "code",
     redirect_uri: new URL("/spotify/callback", request.url).toString(),
     scope: SPOTIFY_SCOPES,
+    state: await oauthState(env, "spotify"),
     show_dialog: "true",
   }).toString();
   return Response.redirect(auth.toString(), 302);
@@ -384,8 +532,11 @@ function spotifyConnect(request, env) {
 async function spotifyCallback(request, env) {
   const url = new URL(request.url);
   const code = url.searchParams.get("code");
+  if (!(await verifyOauthState(env, "spotify", url.searchParams.get("state")))) {
+    return html("<h2>Sign-in link expired</h2><p>Open <code>/spotify/connect</code> again and finish within 10 minutes.</p>", 400);
+  }
   if (!code) return html(`<h2>Sign-in didn't finish</h2><p>${escapeHtml(url.searchParams.get("error") || "No code returned.")}</p>`, 400);
-  const res = await fetch("https://accounts.spotify.com/api/token", {
+  const res = await fetchUpstream("https://accounts.spotify.com/api/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: spotifyBasicAuth(env) },
     body: new URLSearchParams({
@@ -393,7 +544,7 @@ async function spotifyCallback(request, env) {
       code,
       redirect_uri: new URL("/spotify/callback", request.url).toString(),
     }),
-  });
+  }, { retry: false });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.refresh_token) {
     return html(`<h2>Couldn't get a token</h2><pre style="white-space:pre-wrap">${escapeHtml(JSON.stringify(data, null, 2))}</pre>`, 502);
@@ -406,54 +557,108 @@ async function spotifyCallback(request, env) {
 }
 
 let spotifyToken = null;
-async function spotifyAccessToken(env) {
-  if (spotifyToken && spotifyToken.expires > Date.now() + 60e3) return spotifyToken.value;
-  const res = await fetch("https://accounts.spotify.com/api/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: spotifyBasicAuth(env) },
-    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: env.SPOTIFY_REFRESH_TOKEN }),
-  });
-  if (!res.ok) throw new Error(`Spotify sign-in ${res.status} (re-run /spotify/connect if this persists)`);
-  const data = await res.json();
-  spotifyToken = { value: data.access_token, expires: Date.now() + data.expires_in * 1000 };
-  return spotifyToken.value;
+let spotifyTokenPromise = null;
+let spotifyTokenRotationPending = false;
+async function spotifyAccessToken(env, forceRefresh = false) {
+  if (!forceRefresh && spotifyToken && spotifyToken.expires > Date.now() + 60e3) return spotifyToken.value;
+  if (spotifyTokenPromise) return spotifyTokenPromise;
+  spotifyTokenPromise = (async () => {
+    const res = await fetchUpstream("https://accounts.spotify.com/api/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: spotifyBasicAuth(env) },
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: env.SPOTIFY_REFRESH_TOKEN }),
+    }, { retry: false });
+    if (!res.ok) {
+      const err = new Error(`Spotify sign-in ${res.status} (re-run /spotify/connect if this persists)`);
+      err.status = res.status;
+      throw err;
+    }
+    const data = await res.json();
+    if (data.refresh_token && data.refresh_token !== env.SPOTIFY_REFRESH_TOKEN) {
+      // A Worker cannot rewrite its own secret. Surface this in /health so the
+      // token can be replaced before the old one stops working.
+      spotifyTokenRotationPending = true;
+    }
+    spotifyToken = { value: data.access_token, expires: Date.now() + data.expires_in * 1000 };
+    return spotifyToken.value;
+  })();
+  try {
+    return await spotifyTokenPromise;
+  } finally {
+    spotifyTokenPromise = null;
+  }
 }
 
-async function spotifyApi(env, path, init = {}) {
-  const res = await fetch("https://api.spotify.com/v1" + path, {
+async function spotifyApi(env, path, init = {}, retryAuth = true) {
+  const res = await fetchUpstream("https://api.spotify.com/v1" + path, {
     ...init,
     headers: { Authorization: `Bearer ${await spotifyAccessToken(env)}`, ...(init.headers || {}) },
   });
+  if (res.status === 401 && retryAuth) {
+    spotifyToken = null;
+    await spotifyAccessToken(env, true);
+    return spotifyApi(env, path, init, false);
+  }
   if (res.status === 204) return null;
   if (!res.ok) {
     const detail = await res.json().catch(() => null);
     const reason = detail && detail.error && (detail.error.reason || detail.error.message);
-    if (reason === "PREMIUM_REQUIRED") throw new Error("Spotify Premium is needed for play/pause/skip");
-    if (reason === "NO_ACTIVE_DEVICE") throw new Error("nothing is playing on a Spotify device");
-    throw new Error(`Spotify ${res.status}${reason ? ": " + reason : ""}`);
+    let message;
+    if (reason === "PREMIUM_REQUIRED") message = "Spotify Premium is needed for play/pause/skip";
+    else if (reason === "NO_ACTIVE_DEVICE") message = "nothing is playing on a Spotify device";
+    else message = `Spotify ${res.status}${reason ? ": " + reason : ""}`;
+    const err = new Error(message);
+    err.status = res.status;
+    err.reason = reason || null;
+    throw err;
   }
   const text = await res.text();
   return text ? JSON.parse(text) : null;
 }
 
+function coverUrl(imgs, min = 120) {
+  imgs = imgs || [];
+  const img = imgs.filter((i) => !i.width || i.width >= min).pop() || imgs[0] || null;
+  return img ? img.url : null;
+}
+
 async function spotifyNow(env) {
   if (!spotifyConfigured(env)) return null;
   const p = await spotifyApi(env, "/me/player?additional_types=episode");
-  if (!p || !p.item) return { active: false };
+  if (!p || !p.item) {
+    return {
+      active: false,
+      playing: false,
+      shuffle: !!(p && p.shuffle_state),
+      repeat: (p && p.repeat_state) || "off",
+      device: p && p.device ? p.device.name : null,
+      deviceId: p && p.device ? p.device.id : null,
+      volumePercent: p && p.device && typeof p.device.volume_percent === "number" ? p.device.volume_percent : null,
+      supportsVolume: !!(p && p.device && p.device.supports_volume),
+    };
+  }
   const item = p.item;
   const images = (item.album && item.album.images) || item.images || (item.show && item.show.images) || [];
-  // Spotify lists images largest first; take the smallest that's still >= 200px.
-  const art = images.filter((i) => !i.width || i.width >= 200).pop() || images[0] || null;
   return {
     active: true,
     playing: !!p.is_playing,
     title: item.name,
     artist: item.artists ? item.artists.map((a) => a.name).join(", ") : item.show ? item.show.name : "",
     album: item.album ? item.album.name : "",
-    art: art ? art.url : null,
+    art: coverUrl(images, 200),
     progressMs: p.progress_ms || 0,
     durationMs: item.duration_ms || 0,
     device: p.device ? p.device.name : null,
+    deviceId: p.device ? p.device.id : null,
+    deviceType: p.device ? p.device.type : null,
+    volumePercent: p.device && typeof p.device.volume_percent === "number" ? p.device.volume_percent : null,
+    supportsVolume: !!(p.device && p.device.supports_volume),
+    shuffle: !!p.shuffle_state,
+    repeat: p.repeat_state || "off",
+    contextUri: p.context ? p.context.uri : null,
+    contextType: p.context ? p.context.type : null,
+    uri: item.uri || null,
+    explicit: !!item.explicit,
   };
 }
 
@@ -476,8 +681,34 @@ async function cachedSpotifyNow(env) {
   return spotify;
 }
 
-async function spotifyControl(env, action) {
+function validSpotifyDeviceId(deviceId) {
+  return typeof deviceId === "string" && /^[\w-]{1,200}$/.test(deviceId);
+}
+
+async function spotifyControl(env, body) {
   if (!spotifyConfigured(env)) throw new Error("Spotify isn't configured");
+  const action = body && body.action;
+  const deviceId = body && body.deviceId;
+  if (deviceId != null && !validSpotifyDeviceId(deviceId)) throw new Error("bad speaker");
+  const deviceQuery = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : "";
+
+  if (action === "volume") {
+    const volume = Math.round(Number(body.volumePercent));
+    if (!Number.isFinite(volume) || volume < 0 || volume > 100) throw new Error("bad volume");
+    await spotifyApi(env, `/me/player/volume?volume_percent=${volume}${deviceId ? `&device_id=${encodeURIComponent(deviceId)}` : ""}`, { method: "PUT" });
+    return;
+  }
+  if (action === "shuffle") {
+    if (typeof body.state !== "boolean") throw new Error("bad shuffle state");
+    await spotifyApi(env, `/me/player/shuffle?state=${body.state}${deviceId ? `&device_id=${encodeURIComponent(deviceId)}` : ""}`, { method: "PUT" });
+    return;
+  }
+  if (action === "repeat") {
+    if (!["off", "context", "track"].includes(body.state)) throw new Error("bad repeat state");
+    await spotifyApi(env, `/me/player/repeat?state=${body.state}${deviceId ? `&device_id=${encodeURIComponent(deviceId)}` : ""}`, { method: "PUT" });
+    return;
+  }
+
   const routes = {
     play: ["PUT", "/me/player/play"],
     pause: ["PUT", "/me/player/pause"],
@@ -486,107 +717,244 @@ async function spotifyControl(env, action) {
   };
   const r = routes[action];
   if (!r) throw new Error("bad action");
-  await spotifyApi(env, r[1], { method: r[0] });
+  await spotifyApi(env, r[1] + deviceQuery, { method: r[0] });
 }
 
-// Playlists (yours and followed, up to 100) and the speakers Spotify can see right now.
-// Echo and other smart speakers only show up while they're awake/recently used.
-async function spotifyLibrary(env) {
-  if (!spotifyConfigured(env)) throw new Error("Spotify isn't configured");
-  const [page1, devs] = await Promise.all([
-    spotifyApi(env, "/me/playlists?limit=50"),
-    spotifyApi(env, "/me/player/devices"),
-  ]);
-  let items = (page1 && page1.items) || [];
-  if (page1 && page1.next && page1.total > 50) {
-    const page2 = await spotifyApi(env, "/me/playlists?limit=50&offset=50");
-    items = items.concat((page2 && page2.items) || []);
+async function spotifyPlaylists(env) {
+  const items = [];
+  let offset = 0;
+  while (offset < 200) {
+    const page = await spotifyApi(env, `/me/playlists?limit=50&offset=${offset}`);
+    const pageItems = (page && page.items) || [];
+    items.push(...pageItems);
+    if (!page || !page.next || pageItems.length < 50) break;
+    offset += 50;
   }
-  const playlists = items.filter(Boolean).map((pl) => {
-    const imgs = pl.images || [];
-    // Smallest cover that's still >= 120px (Spotify lists largest first).
-    const img = imgs.filter((i) => !i.width || i.width >= 120).pop() || imgs[0] || null;
-    return { uri: pl.uri, name: pl.name, image: img ? img.url : null };
-  });
-  const recents = await spotifyRecents(env, playlists);
-  const devices = ((devs && devs.devices) || []).map((d) => ({
+  return items.filter(Boolean).map((pl) => ({
+    uri: pl.uri,
+    name: pl.name,
+    image: coverUrl(pl.images),
+    kind: "Playlist",
+    owner: pl.owner ? pl.owner.display_name || pl.owner.id : null,
+    totalTracks: pl.tracks && typeof pl.tracks.total === "number" ? pl.tracks.total : null,
+    public: !!pl.public,
+    collaborative: !!pl.collaborative,
+  }));
+}
+
+async function spotifyDevices(env) {
+  const devs = await spotifyApi(env, "/me/player/devices");
+  return ((devs && devs.devices) || []).map((d) => ({
     id: d.id,
     name: d.name,
     type: d.type, // Computer, Smartphone, Speaker, TV, CastAudio, …
     active: !!d.is_active,
     restricted: !!d.is_restricted || !d.id,
-  }));
-  return { playlists, recents, devices };
+    volumePercent: typeof d.volume_percent === "number" ? d.volume_percent : null,
+    supportsVolume: !!d.supports_volume && typeof d.volume_percent === "number",
+    // Spotify's API has no group flag and accepts only one Connect target.
+    // Alexa/Google/Sonos groups arrive as one device; this name check only
+    // lets the picker label and sort likely groups first.
+    likelyGroup: /\b(group|everywhere|whole house|all speakers|downstairs|upstairs|main floor|first floor|second floor)\b/i.test(d.name || ""),
+  })).sort((a, b) =>
+    Number(b.active) - Number(a.active) ||
+    Number(b.likelyGroup) - Number(a.likelyGroup) ||
+    String(a.name).localeCompare(String(b.name))
+  );
 }
 
-// What you played from lately, like the Spotify app's "Recents": the playlists, albums
-// and artists behind your last 50 tracks, newest first, without repeats (8 at most).
-// A track played from Liked Songs or a queue counts as its album. Returns null when the
-// sign-in predates the user-read-recently-played permission (re-run /spotify/connect).
-function coverUrl(imgs) {
-  imgs = imgs || [];
-  const img = imgs.filter((i) => !i.width || i.width >= 120).pop() || imgs[0] || null;
-  return img ? img.url : null;
+async function spotifyLikedSongs(env) {
+  try {
+    const page = await spotifyApi(env, "/me/tracks?limit=1");
+    return {
+      available: true,
+      uri: "spotify:collection:tracks",
+      name: "Liked Songs",
+      image: null,
+      kind: "Liked Songs",
+      totalTracks: page && typeof page.total === "number" ? page.total : null,
+    };
+  } catch (err) {
+    if (err.status === 401 || err.status === 403) {
+      return { available: false, needsReconnect: true, uri: "spotify:collection:tracks", name: "Liked Songs", image: null, kind: "Liked Songs" };
+    }
+    throw err;
+  }
 }
 
-async function spotifyRecents(env, playlists) {
+async function spotifyRecentData(env) {
   let played;
   try {
     played = await spotifyApi(env, "/me/player/recently-played?limit=50");
-  } catch (e) {
-    return null;
+  } catch (err) {
+    if (err.status === 401 || err.status === 403) {
+      return { recents: null, recentTracks: null, recentsError: "permission" };
+    }
+    throw err;
   }
-  const seen = new Set(), picks = [];
+
+  const contextSeen = new Set(), contextPicks = [];
+  const trackSeen = new Set(), recentTracks = [];
   for (const it of (played && played.items) || []) {
     const t = it.track;
     if (!t) continue;
+    const playedAt = Date.parse(it.played_at) || null;
+    if (t.uri && !trackSeen.has(t.uri) && recentTracks.length < 12) {
+      trackSeen.add(t.uri);
+      recentTracks.push({
+        uri: t.uri,
+        name: t.name,
+        artist: t.artists ? t.artists.map((a) => a.name).join(", ") : "",
+        album: t.album ? t.album.name : "",
+        image: coverUrl(t.album && t.album.images),
+        kind: "Song",
+        playedAt,
+        explicit: !!t.explicit,
+      });
+    }
     const ctx = it.context && /^(playlist|album|artist)$/.test(it.context.type) ? it.context : null;
     const uri = ctx ? ctx.uri : t.album && t.album.uri;
-    if (!uri || seen.has(uri)) continue;
-    seen.add(uri);
+    if (!uri || contextSeen.has(uri) || contextPicks.length >= 10) continue;
+    contextSeen.add(uri);
     const kind = uri.split(":")[1];
-    picks.push({ uri, kind, album: kind === "album" && t.album && t.album.uri === uri ? t.album : null });
-    if (picks.length >= 8) break;
+    contextPicks.push({
+      uri,
+      kind,
+      playedAt,
+      album: kind === "album" && t.album && t.album.uri === uri ? t.album : null,
+      artist: t.artists ? t.artists.map((a) => a.name).join(", ") : "",
+    });
   }
-  const mine = new Map(playlists.map((p) => [p.uri, p]));
-  const artistIds = picks.filter((p) => p.kind === "artist").map((p) => p.uri.split(":")[2]);
-  const artists = artistIds.length ? await spotifyApi(env, "/artists?ids=" + artistIds.join(",")).catch(() => null) : null;
-  const artistById = new Map(((artists && artists.artists) || []).filter(Boolean).map((a) => [a.id, a]));
-  const out = await Promise.all(picks.map(async (p) => {
-    const id = p.uri.split(":")[2];
-    if (p.kind === "playlist") {
-      if (mine.has(p.uri)) return { ...mine.get(p.uri), kind: "Playlist" };
-      // Someone else's playlist (or Spotify's): look it up; skip it if that's not allowed.
-      const pl = await spotifyApi(env, `/playlists/${id}?fields=name,images`).catch(() => null);
-      return pl ? { uri: p.uri, name: pl.name, image: coverUrl(pl.images), kind: "Playlist" } : null;
+  return { contextPicks, recentTracks, recentsError: null };
+}
+
+async function spotifyContextMeta(env, uri) {
+  return cachedJson(`spotify:context:${uri}`, 24 * 60 * 60e3, async () => {
+    const kind = uri.split(":")[1];
+    const id = uri.split(":")[2];
+    if (kind === "playlist") {
+      const pl = await spotifyApi(env, `/playlists/${id}?fields=name,images,owner(display_name,id),tracks(total)`);
+      return pl ? {
+        uri, name: pl.name, image: coverUrl(pl.images), kind: "Playlist",
+        owner: pl.owner ? pl.owner.display_name || pl.owner.id : null,
+        totalTracks: pl.tracks && typeof pl.tracks.total === "number" ? pl.tracks.total : null,
+      } : null;
     }
-    if (p.kind === "artist") {
-      const a = artistById.get(id);
-      return a ? { uri: p.uri, name: a.name, image: coverUrl(a.images), kind: "Artist" } : null;
+    if (kind === "artist") {
+      const a = await spotifyApi(env, `/artists/${id}`);
+      return a ? { uri, name: a.name, image: coverUrl(a.images), kind: "Artist" } : null;
     }
-    const album = p.album || await spotifyApi(env, `/albums/${id}`).catch(() => null);
-    return album ? { uri: p.uri, name: album.name, image: coverUrl(album.images), kind: "Album" } : null;
+    if (kind === "album") {
+      const album = await spotifyApi(env, `/albums/${id}`);
+      return album ? {
+        uri, name: album.name, image: coverUrl(album.images), kind: "Album",
+        artist: album.artists ? album.artists.map((a) => a.name).join(", ") : "",
+        totalTracks: typeof album.total_tracks === "number" ? album.total_tracks : null,
+      } : null;
+    }
+    return null;
+  }, { staleMs: 7 * 24 * 60 * 60e3 }).catch(() => null);
+}
+
+async function resolveSpotifyRecents(env, recentData, playlists) {
+  if (!recentData || recentData.recents === null) {
+    return { recents: null, recentTracks: null, recentsError: "permission" };
+  }
+  const mine = new Map((playlists || []).map((p) => [p.uri, p]));
+  const recents = await Promise.all((recentData.contextPicks || []).map(async (pick) => {
+    let item = null;
+    if (mine.has(pick.uri)) item = { ...mine.get(pick.uri), kind: "Playlist" };
+    else if (pick.album) {
+      item = {
+        uri: pick.uri,
+        name: pick.album.name,
+        image: coverUrl(pick.album.images),
+        kind: "Album",
+        artist: pick.artist,
+        totalTracks: typeof pick.album.total_tracks === "number" ? pick.album.total_tracks : null,
+      };
+    } else item = await spotifyContextMeta(env, pick.uri);
+    return item ? { ...item, playedAt: pick.playedAt } : null;
   }));
-  return out.filter(Boolean);
+  return {
+    recents: recents.filter(Boolean),
+    recentTracks: recentData.recentTracks || [],
+    recentsError: null,
+  };
+}
+
+// Playlists/recents are cached; speakers are always fresh because Echo and
+// other smart speakers only show up while they're awake/recently used.
+// Sections fail independently so one Spotify hiccup does not blank the picker.
+async function spotifyLibrary(env, refresh = false) {
+  if (!spotifyConfigured(env)) throw new Error("Spotify isn't configured");
+  if (refresh) {
+    invalidateCache("spotify:playlists");
+    invalidateCache("spotify:recent-data");
+    invalidateCache("spotify:liked-songs");
+  }
+  const [playlistsResult, devicesResult, recentResult, likedResult] = await Promise.allSettled([
+    cachedJson("spotify:playlists", 5 * 60e3, () => spotifyPlaylists(env), { staleMs: 30 * 60e3 }),
+    spotifyDevices(env),
+    cachedJson("spotify:recent-data", 5 * 60e3, () => spotifyRecentData(env), { staleMs: 30 * 60e3 }),
+    cachedJson("spotify:liked-songs", 5 * 60e3, () => spotifyLikedSongs(env), { staleMs: 30 * 60e3 }),
+  ]);
+
+  const warnings = [];
+  const playlists = playlistsResult.status === "fulfilled" ? playlistsResult.value : [];
+  if (playlistsResult.status === "rejected") warnings.push("Playlists couldn't load.");
+  const devices = devicesResult.status === "fulfilled" ? devicesResult.value : [];
+  if (devicesResult.status === "rejected") warnings.push("Speakers couldn't load.");
+  const likedSongs = likedResult.status === "fulfilled" ? likedResult.value : null;
+  if (likedResult.status === "rejected") warnings.push("Liked Songs couldn't load.");
+
+  let recents = [], recentTracks = [], recentsError = null;
+  if (recentResult.status === "fulfilled") {
+    ({ recents, recentTracks, recentsError } = await resolveSpotifyRecents(env, recentResult.value, playlists));
+  } else {
+    recents = [];
+    recentTracks = [];
+    recentsError = "unavailable";
+    warnings.push("Recently played couldn't load.");
+  }
+
+  if (!playlists.length && !devices.length && !recents.length && !recentTracks.length && warnings.length >= 3) {
+    throw new Error(warnings.join(" "));
+  }
+  return { playlists, recents, recentTracks, recentsError, likedSongs, devices, warnings };
 }
 
 async function spotifyPlay(env, deviceId, uri) {
   if (!spotifyConfigured(env)) throw new Error("Spotify isn't configured");
-  if (typeof deviceId !== "string" || !/^[\w-]+$/.test(deviceId)) throw new Error("pick a speaker first");
-  if (uri != null && (typeof uri !== "string" || !/^spotify:[a-z]+:[\w:.-]+$/i.test(uri))) throw new Error("bad playlist, album or artist");
-  if (uri) {
-    await spotifyApi(env, `/me/player/play?device_id=${encodeURIComponent(deviceId)}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ context_uri: uri }),
-    });
-  } else {
+  if (!validSpotifyDeviceId(deviceId)) throw new Error("pick a speaker first");
+  if (uri != null && (typeof uri !== "string" || !/^spotify:[a-z]+:[\w:.-]+$/i.test(uri))) {
+    throw new Error("bad playlist, album, artist or song");
+  }
+  if (!uri) {
     await spotifyApi(env, "/me/player", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ device_ids: [deviceId], play: true }),
     });
+    return;
   }
+
+  let body;
+  if (uri === "spotify:collection:tracks") {
+    const page = await spotifyApi(env, "/me/tracks?limit=50");
+    const uris = ((page && page.items) || []).map((it) => it.track && it.track.uri).filter(Boolean);
+    if (!uris.length) throw new Error("No Liked Songs found");
+    body = { uris };
+  } else if (/^spotify:(track|episode):/.test(uri)) {
+    body = { uris: [uri] };
+  } else {
+    body = { context_uri: uri };
+  }
+  await spotifyApi(env, `/me/player/play?device_id=${encodeURIComponent(deviceId)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }
 
 // ---------------------------------------------------------------- Sports (ESPN's public site API)
@@ -604,7 +972,7 @@ const DEFAULT_TEAMS = [
 ];
 
 async function espn(path, ttl = 60) {
-  const res = await fetch(ESPN + path, { cf: { cacheTtl: ttl, cacheEverything: true } });
+  const res = await fetchUpstream(ESPN + path, { cf: { cacheTtl: ttl, cacheEverything: true } });
   if (!res.ok) throw new Error(`ESPN ${res.status}`);
   return res.json();
 }
@@ -764,7 +1132,7 @@ function parseFeed(xml, url) {
 async function feedSection(urls) {
   const lists = await Promise.all(urls.map(async (u) => {
     try {
-      const res = await fetch(u, { headers: { "User-Agent": "HomeHub/1.0 (+https://benmcbratney.github.io/hub/)" }, cf: { cacheTtl: 900, cacheEverything: true } });
+      const res = await fetchUpstream(u, { headers: { "User-Agent": "HomeHub/1.0 (+https://benmcbratney.github.io/hub/)" }, cf: { cacheTtl: 900, cacheEverything: true } });
       return res.ok ? parseFeed(await res.text(), u) : [];
     } catch { return []; }
   }));
@@ -835,7 +1203,13 @@ function html(body, status = 200) {
   return new Response(
     `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">` +
       `<body style="font:17px -apple-system,sans-serif;max-width:640px;margin:40px auto;padding:0 16px;line-height:1.5">${body}`,
-    { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } }
+    { status, headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Robots-Tag": "noindex, nofollow",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+    } }
   );
 }
 
@@ -843,7 +1217,7 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-function nestConnect(request, env) {
+async function nestConnect(request, env) {
   if (!env.NEST_PROJECT_ID || !env.NEST_CLIENT_ID) {
     return html("<h2>Almost there</h2><p>Add <code>NEST_PROJECT_ID</code> and <code>NEST_CLIENT_ID</code> to the Worker first.</p>", 400);
   }
@@ -856,6 +1230,7 @@ function nestConnect(request, env) {
     client_id: env.NEST_CLIENT_ID,
     response_type: "code",
     scope: "https://www.googleapis.com/auth/sdm.service",
+    state: await oauthState(env, "nest"),
   }).toString();
   return Response.redirect(auth.toString(), 302);
 }
@@ -863,8 +1238,11 @@ function nestConnect(request, env) {
 async function nestCallback(request, env) {
   const url = new URL(request.url);
   const code = url.searchParams.get("code");
+  if (!(await verifyOauthState(env, "nest", url.searchParams.get("state")))) {
+    return html("<h2>Sign-in link expired</h2><p>Open <code>/nest/connect</code> again and finish within 10 minutes.</p>", 400);
+  }
   if (!code) return html(`<h2>Sign-in didn't finish</h2><p>${escapeHtml(url.searchParams.get("error") || "No code returned.")}</p>`, 400);
-  const res = await fetch("https://oauth2.googleapis.com/token", {
+  const res = await fetchUpstream("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -874,7 +1252,7 @@ async function nestCallback(request, env) {
       grant_type: "authorization_code",
       redirect_uri: new URL("/nest/callback", request.url).toString(),
     }),
-  });
+  }, { retry: false });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.refresh_token) {
     return html(`<h2>Couldn't get a token</h2><pre style="white-space:pre-wrap">${escapeHtml(JSON.stringify(data, null, 2))}</pre>`, 502);
@@ -886,34 +1264,57 @@ async function nestCallback(request, env) {
   );
 }
 
-// Access tokens last an hour; keep one per Worker instance.
+// Access tokens last an hour; keep one per Worker instance and coalesce
+// concurrent refreshes from the iPad/TV/Study.
 let nestToken = null;
-async function nestAccessToken(env) {
-  if (nestToken && nestToken.expires > Date.now() + 60e3) return nestToken.value;
-  const res = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      client_id: env.NEST_CLIENT_ID,
-      client_secret: env.NEST_CLIENT_SECRET,
-      refresh_token: env.NEST_REFRESH_TOKEN,
-      grant_type: "refresh_token",
-    }),
-  });
-  if (!res.ok) throw new Error(`Google sign-in ${res.status} (re-run /nest/connect if this persists)`);
-  const data = await res.json();
-  nestToken = { value: data.access_token, expires: Date.now() + data.expires_in * 1000 };
-  return nestToken.value;
+let nestTokenPromise = null;
+let nestTokenRotationPending = false;
+async function nestAccessToken(env, forceRefresh = false) {
+  if (!forceRefresh && nestToken && nestToken.expires > Date.now() + 60e3) return nestToken.value;
+  if (nestTokenPromise) return nestTokenPromise;
+  nestTokenPromise = (async () => {
+    const res = await fetchUpstream("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: env.NEST_CLIENT_ID,
+        client_secret: env.NEST_CLIENT_SECRET,
+        refresh_token: env.NEST_REFRESH_TOKEN,
+        grant_type: "refresh_token",
+      }),
+    }, { retry: false });
+    if (!res.ok) {
+      const err = new Error(`Google sign-in ${res.status} (re-run /nest/connect if this persists)`);
+      err.status = res.status;
+      throw err;
+    }
+    const data = await res.json();
+    if (data.refresh_token && data.refresh_token !== env.NEST_REFRESH_TOKEN) nestTokenRotationPending = true;
+    nestToken = { value: data.access_token, expires: Date.now() + data.expires_in * 1000 };
+    return nestToken.value;
+  })();
+  try {
+    return await nestTokenPromise;
+  } finally {
+    nestTokenPromise = null;
+  }
 }
 
-async function sdm(env, path, init = {}) {
-  const res = await fetch(SDM + path, {
+async function sdm(env, path, init = {}, retryAuth = true) {
+  const res = await fetchUpstream(SDM + path, {
     ...init,
     headers: { Authorization: `Bearer ${await nestAccessToken(env)}`, ...(init.headers || {}) },
   });
+  if (res.status === 401 && retryAuth) {
+    nestToken = null;
+    await nestAccessToken(env, true);
+    return sdm(env, path, init, false);
+  }
   if (!res.ok) {
     const detail = await res.json().catch(() => null);
-    throw new Error(`Nest ${res.status}: ${(detail && detail.error && detail.error.message) || path}`);
+    const err = new Error(`Nest ${res.status}: ${(detail && detail.error && detail.error.message) || path}`);
+    err.status = res.status;
+    throw err;
   }
   return res.json();
 }
@@ -1037,7 +1438,7 @@ async function calendar(env, days, keep, list) {
     cals.map(async (cal) => {
       try {
         // webcal:// is just https:// that asks to be opened in a calendar app.
-        const res = await fetch(String(cal.url).replace(/^webcal:/i, "https:"), { cf: { cacheTtl: 120 } });
+        const res = await fetchUpstream(String(cal.url).replace(/^webcal:/i, "https:"), { cf: { cacheTtl: 120 } });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const events = expandCalendar(await res.text(), start, days, tz, keep);
         return events.map((e) => ({ ...e, calendar: cal.name, color: cal.color || null }));
