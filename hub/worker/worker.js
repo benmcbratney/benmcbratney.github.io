@@ -64,7 +64,7 @@
 //   [{"key":"bears","name":"Bears","emoji":"🐻","path":"football/nfl","id":"3"}]
 //   (logos come from ESPN; add "logo":"https://…" to a team to use your own image)
 
-const WORKER_VERSION = "2026-12-21.2";
+const WORKER_VERSION = "2026-12-21.4";
 const TODOIST = "https://api.todoist.com/api/v1";
 const SDM = "https://smartdevicemanagement.googleapis.com/v1";
 
@@ -190,10 +190,16 @@ export default {
 
 // ---------------------------------------------------------------- helpers
 
+const ALLOWED_ORIGINS = new Set([
+  "https://benmcbratney.github.io",
+  "https://benmcbratney.com",
+  "https://www.benmcbratney.com",
+]);
+
 function allowedOrigin(request) {
   const origin = request && request.headers.get("Origin");
   if (!origin) return null;
-  if (origin === "https://benmcbratney.github.io") return origin;
+  if (ALLOWED_ORIGINS.has(origin)) return origin;
   try {
     const u = new URL(origin);
     if ((u.protocol === "http:" || u.protocol === "https:") &&
