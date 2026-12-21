@@ -182,6 +182,62 @@
     if (t.textContent !== text) t.textContent = text;
   }
 
+  // ------------------------------------------------------------- Now / Next + layout mode
+  // The kitchen glance: what is happening now, or the next thing that needs the
+  // family. The strip stays in the header across every skin; each skin dresses it
+  // in its own material. Layout mode is separate from skin: morning gives What to
+  // Wear room, music promotes Spotify, a live game promotes Scores, and evening
+  // quiets the whole board down.
+  function relativeWhen(date, now) {
+    var mins = Math.round((date - now) / 60000);
+    if (mins <= 0) return "now";
+    if (mins < 60) return "in " + mins + " min";
+    var hrs = Math.floor(mins / 60), rem = mins % 60;
+    return "in " + hrs + " hr" + (rem ? " " + rem + " min" : "");
+  }
+
+  function renderNowNext(now) {
+    now = now || new Date();
+    var label = $("now-next-label"), title = $("now-next-title"), meta = $("now-next-meta");
+    if (!label || !title || !meta) return;
+    var timed = (events || []).filter(function (e) { return !e.allDay; })
+      .sort(function (a, b) { return a.start - b.start; });
+    var current = timed.filter(function (e) { return e.start <= now && e.end > now; })[0];
+    var horizon = addDays(new Date(now.getFullYear(), now.getMonth(), now.getDate()), 2);
+    var next = timed.filter(function (e) { return e.start > now && e.start < horizon; })[0];
+    var allDay = (events || []).filter(function (e) {
+      return e.allDay && ymd(e.start) === ymd(now);
+    })[0];
+    var chosen = current || next || allDay;
+    if (!chosen) {
+      label.textContent = "Clear ahead";
+      title.textContent = "Nothing else on the calendar";
+      meta.textContent = "Tap for today";
+      return;
+    }
+    label.textContent = current ? "Now" : next ? "Next" : "Today";
+    title.textContent = chosen.title || "Untitled event";
+    var bits = [];
+    if (current) bits.push("until " + fmtTime(chosen.end));
+    else if (next) {
+      var tomorrow = ymd(next.start) !== ymd(now);
+      bits.push((tomorrow ? "tomorrow " : "") + fmtTime(next.start) + " · " + relativeWhen(next.start, now));
+    } else bits.push("all day");
+    if (chosen.location) bits.push(chosen.location);
+    meta.textContent = bits.join(" · ");
+  }
+
+  function updateLayoutMode(now) {
+    now = now || new Date();
+    var h = now.getHours();
+    var mode = h < 11 ? "morning" : h < 17 ? "day" : h < 20 ? "evening" : "quiet";
+    ["morning", "day", "evening", "quiet"].forEach(function (name) {
+      document.body.classList.toggle("mode-" + name, name === mode);
+    });
+    document.body.classList.toggle("is-music", !!(spotify && spotify.active && spotify.playing));
+    document.body.classList.toggle("is-game", !!(sports || []).some(function (t) { return !!t.live; }));
+  }
+
   // ------------------------------------------------------------- clock + night mode
 
   var wakeUntil = 0;
@@ -265,6 +321,8 @@
     renderFlipDate($("date"), [DAY_NAMES[now.getDay()].slice(0, 3), MONTHS[now.getMonth()].slice(0, 3), String(now.getDate())].map(function (w) { return w.toUpperCase(); }));
     $("date").setAttribute("aria-label", DAY_NAMES[now.getDay()] + ", " + MONTHS[now.getMonth()] + " " + now.getDate());
     renderPrecipAlert(now);
+    renderNowNext(now);
+    updateLayoutMode(now);
     updateHoliday(now);
     updateSkin(now);
     updateBackdrop();
@@ -280,6 +338,8 @@
     // Reload once a night to keep an old iPad's memory tidy and pick up code updates.
     if (h === 3 && now.getMinutes() === 30 && performance.now() > 120000 && !timers.length) freshReload(window.HUB_VERSION || "");
   }
+
+  $("now-next").addEventListener("click", function () { openDay(new Date()); });
 
   $("night").addEventListener("click", function () {
     wakeUntil = Date.now() + 2 * 60 * 1000;
@@ -622,13 +682,18 @@
   }
 
   // ------------------------------------------------------------- skins
-  // Four looks for the hub, one per day in rotation (⚙︎ → Look can pin one instead):
+  // Seven looks for the hub, one per day in rotation (⚙︎ → Look can pin one instead):
   //   glass  the weather photo behind frosted-glass panels (the original)
   //   cork     the kitchen bulletin board: cork in a wood frame, pinned index cards
   //            and sticky notes in marker, the clock on a yellow sticky note
   //   bento    dark page with every tile in its own solid color
   //   bauhaus  mid-century poster: cream page, big bold shapes, black-outlined
   //            square cards with color-block labels, a mustard clock tile
+  //   record   a record shop after hours: black vinyl, orange labels, shelf cards
+  //   garage   Winnie's garage: British racing green, cream gauges, a roadster
+  //   diner    a chrome-and-teal diner menu with neon and checkerboard trim
+  //   scrapbook taped family-photo cards, washi tape, doodles and handwriting
+  // Bento remains available to pin/preview, but left the daily rotation.
   // Bears game days (any day the Bears play, from the Scores feed) get their own
   // look all day, ahead of everything but a holiday's actual day (Thanksgiving Day,
   // Christmas Day, Halloween...; see activeHoliday):
@@ -646,12 +711,13 @@
   //              live fire, emerald velvet and cream sofa, candles; gold-framed cards
   // All but glass swap the photo for a plain page and turn darker once the sun is
   // down (the "evening" class). Holidays bring their own look and use glass. Add
-  // ?skin=cork (or glass, bento, bauhaus, hero, princess, cars, kids, bears, afterdark)
+  // ?skin=cork (or glass, record, garage, diner, scrapbook, bento, bauhaus,
+  // hero, princess, cars, kids, bears, afterdark)
   // to preview one.
 
-  var SKINS = ["glass", "cork", "bento", "bauhaus"]; // the daily rotation
+  var SKINS = ["glass", "cork", "record", "garage", "diner", "scrapbook", "bauhaus"]; // the daily rotation
   var WILDCARDS = ["hero", "princess", "cars"]; // weekends, taking turns hourly
-  var ALL_SKINS = SKINS.concat(WILDCARDS, ["bears", "afterdark"]);
+  var ALL_SKINS = SKINS.concat(["bento"], WILDCARDS, ["bears", "afterdark"]);
   var AFTER_DARK = [20, 23]; // 8pm until 11pm
   var OLD_SKINS = { paper: "cork", soft: "bauhaus" }; // renamed looks, for saved settings and old links
   var skinPreview = (location.search.match(/(?:^|[?&])skin=(\w+)/) || [])[1] || "";
@@ -873,7 +939,49 @@
     return o.join("");
   }
 
+  var WINNIE_SVG = '<svg viewBox="0 0 520 190" fill="none" stroke-linejoin="round" stroke-linecap="round">' +
+    '<path d="M42 132C70 104 118 96 168 94L214 58C232 45 270 43 302 55L348 92C410 94 458 105 484 126L478 143H430A42 42 0 0 0 346 143H176A42 42 0 0 0 92 143H48Z" fill="#175c3a" stroke="#e8ddc2" stroke-width="5"/>' +
+    '<path d="M222 61L196 92H292L306 61C280 52 246 52 222 61Z" fill="#b9d6d2" stroke="#e8ddc2" stroke-width="4"/>' +
+    '<path d="M70 124H455M176 143H346" stroke="#e8ddc2" stroke-width="4"/>' +
+    '<circle cx="134" cy="143" r="34" fill="#151515" stroke="#e8ddc2" stroke-width="6"/><circle cx="388" cy="143" r="34" fill="#151515" stroke="#e8ddc2" stroke-width="6"/>' +
+    '<circle cx="134" cy="143" r="13" fill="#c9a45c"/><circle cx="388" cy="143" r="13" fill="#c9a45c"/>' +
+    '<path d="M134 116V170M107 143H161M388 116V170M361 143H415" stroke="#e8ddc2" stroke-width="3"/>' +
+    '<circle cx="462" cy="116" r="10" fill="#ffe6a3" stroke="#e8ddc2" stroke-width="3"/><path d="M52 118h24" stroke="#c9a45c" stroke-width="7"/></svg>';
+
   var SKIN_DECOR = {
+    record: function (scene) {
+      scene.appendChild(el("div", "record-vinyl"));
+      scene.appendChild(el("div", "record-tonearm"));
+      var shelf = el("div", "record-shelf");
+      ["JAZZ", "SOUL", "HOUSE", "COUNTRY", "CHICAGO"].forEach(function (name) {
+        shelf.appendChild(el("span", null, name));
+      });
+      scene.appendChild(shelf);
+      scene.appendChild(el("div", "record-sign", "DJ FLIPTURN · 33⅓"));
+    },
+    garage: function (scene) {
+      var car = el("div", "garage-car");
+      car.innerHTML = WINNIE_SVG;
+      scene.appendChild(car);
+      scene.appendChild(el("div", "garage-sign", "WINNIE'S GARAGE"));
+      scene.appendChild(el("div", "garage-route"));
+    },
+    diner: function (scene) {
+      scene.appendChild(el("div", "diner-neon", "EAT"));
+      scene.appendChild(el("div", "diner-arch"));
+      scene.appendChild(el("div", "diner-checker"));
+    },
+    scrapbook: function (scene) {
+      [["🌊", "lake days"], ["🚙", "Bessie rides"], ["🎵", "kitchen dance party"], ["🐶", "Dewey, obviously"]].forEach(function (item, i) {
+        var photo = el("div", "scrap-photo scrap-photo-" + (i + 1));
+        photo.appendChild(el("div", "scrap-picture", item[0]));
+        photo.appendChild(el("div", "scrap-caption", item[1]));
+        scene.appendChild(photo);
+      });
+      scene.appendChild(el("div", "scrap-doodle scrap-doodle-a", "✦"));
+      scene.appendChild(el("div", "scrap-doodle scrap-doodle-b", "♡"));
+      scene.appendChild(el("div", "scrap-doodle scrap-doodle-c", "☀"));
+    },
     afterdark: function (scene, front) {
       // The salon picture, a warm glow from the fire and candles that breathes over it,
       // and sparks drifting up out of the fireplace.
@@ -1628,6 +1736,7 @@
       return t.live ? 0 : within(t.last, today, today + DAY_MS) ? 1 : within(t.last, today - DAY_MS, today) ? 2 : 3;
     };
     shown.sort(function (a, b) { return rank(a) - rank(b); });
+    shown = shown.slice(0, 4); // the card is a glance; the pop-up has every team
     shown.forEach(function (t) {
       var r = rank(t);
       var final = r === 1 || r === 2 ? t.last : null;
@@ -2871,6 +2980,7 @@
   // The card only shows while something's loaded on Spotify (playing or paused). With
   // nothing playing it hides, and a 🎵 Music button in the footer opens the picker instead.
   function renderSpotify() {
+    updateLayoutMode(new Date());
     var show = !!(spotify && spotify.active);
     $("spotify-card").hidden = !show;
     $("open-music").hidden = !spotify || show;

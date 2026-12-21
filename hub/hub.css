@@ -1802,3 +1802,247 @@ body.skin-afterdark .wk-col.today .wk-dow { color: var(--ad-gold); }
 body.skin-afterdark .night { background: rgba(6, 7, 6, 0.86); color: var(--ad-ink); }
 body.skin-afterdark .night-time .flip, body.skin-afterdark .night-time .fl-top, body.skin-afterdark .night-time .fl-bot { background: transparent; }
 body.skin-afterdark .night-time .flip { color: var(--ad-gold-hi); font-family: var(--ad-didot); font-weight: 400; text-shadow: 0 0 24px rgba(243, 217, 149, 0.35); }
+
+/* ---------------------------------------------------------------- contextual layout
+   The skin changes the material; the layout mode changes what deserves space.
+   A smaller header and a persistent Now / Next strip give the calendar back the
+   room the clock/weather used to take, while music and live games can promote
+   themselves without permanently crowding the board. */
+#hub { grid-template-columns: minmax(0, 1.24fr) minmax(0, 0.96fr); gap: 12px; }
+.col { gap: 12px; }
+.col > .agenda { flex: 1.28 1 0; }
+.col > .wear { flex: 0.78 1 0; }
+body.mode-morning .col > .wear { flex: 1.05 1 0; }
+body.mode-evening .col > .wear, body.mode-quiet .col > .wear { flex: 0.58 1 0; }
+body.mode-evening .wear-tile-icon, body.mode-quiet .wear-tile-icon { font-size: 46px; }
+.top { gap: 14px; row-gap: 7px; }
+.clock-unit, .weather { padding: 10px 14px; }
+.time { font-size: 68px; }
+.tile { font-size: 18px; }
+.wx-icon { font-size: 54px; }
+.wx-temp { font-size: 72px; }
+.fc-day { width: 58px; }
+.fc-icon { height: 42px; }
+.card { padding: 14px 16px; }
+.card h2 { margin-bottom: 8px; }
+.now-next {
+  flex-basis: 100%; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 12px;
+  padding: 7px 14px; border: 1px solid rgba(255,255,255,0.22); border-radius: 14px;
+  background: rgba(10,14,22,0.46); color: #fff; text-align: left; cursor: pointer;
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  box-shadow: 0 6px 18px rgba(0,0,0,0.22); text-shadow: none;
+}
+.now-next:active { transform: scale(0.995); }
+.now-next-label {
+  flex: none; padding: 4px 10px; border-radius: 999px; background: var(--accent); color: #fff;
+  font-size: 12px; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase;
+}
+.now-next-title { flex: 1; min-width: 0; font-size: 21px; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.now-next-meta { flex: none; font-size: 15px; font-weight: 600; opacity: 0.82; white-space: nowrap; }
+body.is-music .col-left .agenda { order: 1; }
+body.is-music .col-left .spotify { order: 2; }
+body.is-music .col-left .scores { order: 3; }
+body.is-game .col-left .scores { order: 2; }
+body.is-game .col-left .spotify { order: 3; }
+body.is-music .spotify { padding: 14px 16px; }
+body.is-music .sp-art { width: 84px; height: 84px; border-radius: 12px; }
+body.is-music .sp-title { font-size: 21px; }
+body.is-music .sp-artist { font-size: 16px; }
+body.is-music .sp-ctrl button { width: 46px; height: 46px; }
+body.is-music .sp-ctrl .sp-main { width: 56px; height: 56px; }
+body.is-game .scores { box-shadow: 0 0 0 2px rgba(200,56,40,0.55), var(--shadow); }
+.status { gap: 8px; font-size: 12px; }
+.timer-btn { min-height: 42px; padding: 8px 16px; font-size: 16px; }
+.list-pill { font-size: 16px; }
+.pill-count { min-width: 27px; height: 27px; line-height: 27px; }
+.gear { min-width: 42px; min-height: 42px; }
+@media (orientation: portrait) {
+  .time { font-size: 56px; }
+  .wx-temp { font-size: 44px; }
+  .now-next-title { font-size: 18px; }
+  .now-next-meta { display: none; }
+  .col > .wear { flex: 0.72 1 0; }
+}
+
+/* Shared by the four new plain-page skins. */
+body.skin-record .bg-layer, body.skin-garage .bg-layer, body.skin-diner .bg-layer, body.skin-scrapbook .bg-layer,
+body.skin-record .backdrop::after, body.skin-garage .backdrop::after, body.skin-diner .backdrop::after, body.skin-scrapbook .backdrop::after { display: none; }
+body.skin-record .card, body.skin-garage .card, body.skin-diner .card, body.skin-scrapbook .card,
+body.skin-record .clock-unit, body.skin-garage .clock-unit, body.skin-diner .clock-unit, body.skin-scrapbook .clock-unit,
+body.skin-record .weather, body.skin-garage .weather, body.skin-diner .weather, body.skin-scrapbook .weather,
+body.skin-record .timer-btn, body.skin-garage .timer-btn, body.skin-diner .timer-btn, body.skin-scrapbook .timer-btn,
+body.skin-record .now-next, body.skin-garage .now-next, body.skin-diner .now-next, body.skin-scrapbook .now-next {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+body.skin-record .sk-record, body.skin-garage .sk-garage, body.skin-diner .sk-diner, body.skin-scrapbook .sk-scrapbook { display: block; }
+
+/* ---- Record Shop: black vinyl, orange labels, cream shelf cards. */
+body.skin-record {
+  --page: #14110f; --on-photo: #f4ead8; --on-photo-muted: rgba(244,234,216,0.72); --photo-shadow: none;
+  --accent: #d96c33; --accent-soft: rgba(217,108,51,0.22);
+}
+body.skin-record .backdrop { background: radial-gradient(circle at 88% 8%, #3a2418 0, transparent 34%), linear-gradient(145deg, #1d1916, #100e0d 68%); }
+body.skin-record .card {
+  --ink: #f4ead8; --muted: rgba(244,234,216,0.68); --line: rgba(244,234,216,0.16); --control-bg: rgba(244,234,216,0.1);
+  background: rgba(34,28,23,0.94); border: 1px solid rgba(217,108,51,0.42); border-radius: 8px;
+  box-shadow: 0 10px 24px rgba(0,0,0,0.42), inset 0 1px 0 rgba(255,255,255,0.06);
+}
+body.skin-record .card h2 { color: #e99a67; letter-spacing: 2px; }
+body.skin-record .clock-unit {
+  background: radial-gradient(circle at 50% 50%, #d96c33 0 34%, #211b17 35% 100%);
+  border: 2px solid #0b0a09; border-radius: 18px; box-shadow: 0 12px 28px rgba(0,0,0,0.5);
+}
+body.skin-record .weather { background: #211b17; border: 1px solid rgba(217,108,51,0.42); border-radius: 8px; color: var(--on-photo); }
+body.skin-record .flip, body.skin-record .fl-top, body.skin-record .fl-bot { background: transparent; box-shadow: none; }
+body.skin-record .flip { color: #fff7e8; font-weight: 900; letter-spacing: -0.05em; }
+body.skin-record .flip::after { display: none; }
+body.skin-record .tile { background: #d96c33; color: #fff7e8; box-shadow: none; }
+body.skin-record .tile::after { display: none; }
+body.skin-record .now-next { background: #211b17; border-color: rgba(217,108,51,0.55); color: #f4ead8; }
+body.skin-record .timer-btn { background: #2a211b; color: #f4ead8; border: 1px solid rgba(217,108,51,0.4); }
+body.skin-record .spotify { background: linear-gradient(100deg, #2b1d15, #171310); }
+.record-vinyl {
+  position: absolute; right: -150px; top: -170px; width: 430px; height: 430px; border-radius: 50%;
+  background: repeating-radial-gradient(circle, #0c0c0c 0 3px, #24211f 4px 6px);
+  box-shadow: 0 24px 60px rgba(0,0,0,0.55), inset 0 0 0 3px #050505;
+  animation: record-spin 18s linear infinite;
+}
+.record-vinyl::after { content: ""; position: absolute; inset: 42%; border-radius: 50%; background: #d96c33; box-shadow: inset 0 0 0 5px #b95124; }
+@keyframes record-spin { to { transform: rotate(360deg); } }
+.record-tonearm { position: absolute; right: 92px; top: 24px; width: 190px; height: 7px; border-radius: 9px; background: #c9b99c; transform: rotate(38deg); transform-origin: right center; box-shadow: 0 4px 10px rgba(0,0,0,0.45); }
+.record-tonearm::after { content: ""; position: absolute; right: -18px; top: -15px; width: 38px; height: 38px; border-radius: 50%; background: #8d7b61; }
+.record-sign { position: absolute; left: 24px; bottom: 58px; color: rgba(244,234,216,0.2); font-size: 15px; font-weight: 900; letter-spacing: 4px; }
+.record-shelf { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-around; padding: 7px 80px; background: rgba(0,0,0,0.35); color: rgba(244,234,216,0.42); font-size: 11px; font-weight: 800; letter-spacing: 3px; }
+body.skin-record.evening .card, body.skin-record.evening .clock-unit, body.skin-record.evening .weather { filter: brightness(0.9); }
+
+/* ---- Garage / Winnie: British racing green, cream gauges, brass details. */
+body.skin-garage {
+  --page: #e8ddc2; --on-photo: #20352a; --on-photo-muted: #5d6a5f; --photo-shadow: none;
+  --accent: #175c3a; --accent-soft: rgba(23,92,58,0.16);
+}
+body.skin-garage .backdrop {
+  background:
+    linear-gradient(rgba(23,92,58,0.08) 1px, transparent 1px) 0 0 / 100% 34px,
+    radial-gradient(circle at 82% 88%, rgba(23,92,58,0.2), transparent 36%),
+    linear-gradient(150deg, #f0e5cb, #d9c9a3);
+}
+body.skin-garage .card {
+  --ink: #20352a; --muted: #5d6a5f; --line: rgba(32,53,42,0.18); --control-bg: rgba(23,92,58,0.09);
+  background: rgba(250,245,230,0.96); border: 2px solid #315c43; border-radius: 12px;
+  box-shadow: 0 8px 20px rgba(48,42,24,0.24), inset 0 0 0 3px rgba(201,164,92,0.35);
+}
+body.skin-garage .card h2 { color: #175c3a; font-family: Georgia, "Times New Roman", serif; font-size: 17px; letter-spacing: 1.6px; }
+body.skin-garage .clock-unit {
+  background: radial-gradient(circle at 50% 42%, #fffaf0 0 58%, #e8ddc2 59% 100%);
+  border: 4px solid #175c3a; border-radius: 50% / 42%; box-shadow: inset 0 0 0 3px #c9a45c, 0 10px 24px rgba(48,42,24,0.3);
+}
+body.skin-garage .weather { background: #175c3a; border: 2px solid #0f4028; border-radius: 12px; color: #f7efdb; --on-photo: #f7efdb; --on-photo-muted: rgba(247,239,219,0.76); }
+body.skin-garage .flip, body.skin-garage .fl-top, body.skin-garage .fl-bot { background: transparent; box-shadow: none; }
+body.skin-garage .flip { color: #20352a; font-family: Georgia, "Times New Roman", serif; font-weight: 700; }
+body.skin-garage .flip::after { display: none; }
+body.skin-garage .tile { background: #175c3a; color: #f7efdb; box-shadow: none; }
+body.skin-garage .tile::after { display: none; }
+body.skin-garage .now-next { background: #20352a; border-color: #c9a45c; color: #f7efdb; }
+body.skin-garage .now-next-label { background: #c9a45c; color: #20352a; }
+body.skin-garage .timer-btn { background: #f7efdb; color: #20352a; border: 2px solid #315c43; }
+.garage-car { position: absolute; right: -18px; bottom: 28px; width: 520px; opacity: 0.34; }
+.garage-car svg { display: block; width: 100%; height: auto; }
+.garage-sign {
+  position: absolute; left: 26px; bottom: 58px; padding: 8px 14px; border: 3px solid #175c3a; border-radius: 8px;
+  background: rgba(250,245,230,0.72); color: rgba(23,92,58,0.55); font-family: Georgia, serif; font-weight: 800; letter-spacing: 3px;
+}
+.garage-route { position: absolute; left: 0; right: 0; bottom: 42px; border-top: 5px dashed rgba(23,92,58,0.28); }
+body.skin-garage.evening .backdrop { filter: brightness(0.82) sepia(0.12); }
+body.skin-garage.evening .card, body.skin-garage.evening .clock-unit, body.skin-garage.evening .weather { filter: brightness(0.9); }
+
+/* ---- Diner Menu: chrome, teal, red script, neon and checkerboard. */
+body.skin-diner {
+  --page: #f7ecd7; --on-photo: #263238; --on-photo-muted: #607078; --photo-shadow: none;
+  --accent: #c93b32; --accent-soft: rgba(201,59,50,0.15);
+  --diner-script: "Marker Felt", "Chalkboard SE", "Comic Sans MS", cursive;
+}
+body.skin-diner .backdrop {
+  background:
+    radial-gradient(circle at 92% 4%, rgba(255,92,168,0.24), transparent 30%),
+    linear-gradient(145deg, #fff6e3, #f2dfbd);
+}
+body.skin-diner .card {
+  --ink: #263238; --muted: #607078; --line: rgba(38,50,56,0.16); --control-bg: rgba(22,132,132,0.1);
+  position: relative; background: rgba(255,251,240,0.97); border: 3px solid #168484; border-radius: 18px;
+  box-shadow: inset 0 0 0 3px #fff, inset 0 0 0 5px rgba(201,59,50,0.65), 0 10px 24px rgba(74,48,28,0.24);
+}
+body.skin-diner .card h2 { color: #c93b32; font-family: var(--diner-script); font-size: 23px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+body.skin-diner .clock-unit { background: #c93b32; border: 4px solid #f7ecd7; border-radius: 24px; box-shadow: 0 0 0 3px #168484, 0 12px 26px rgba(74,48,28,0.3); transform: rotate(-1.5deg); }
+body.skin-diner .weather { background: #168484; border: 3px solid #0f6666; border-radius: 18px; color: #fff; --on-photo: #fff; --on-photo-muted: rgba(255,255,255,0.8); }
+body.skin-diner .flip, body.skin-diner .fl-top, body.skin-diner .fl-bot { background: transparent; box-shadow: none; }
+body.skin-diner .flip { color: #fff6e3; font-family: var(--diner-script); font-weight: 400; }
+body.skin-diner .flip::after { display: none; }
+body.skin-diner .tile { background: #fff6e3; color: #c93b32; box-shadow: none; font-family: var(--diner-script); }
+body.skin-diner .tile::after { display: none; }
+body.skin-diner .now-next { background: #263238; border-color: #ff5ca8; color: #fff6e3; box-shadow: 0 0 18px rgba(255,92,168,0.35); }
+body.skin-diner .now-next-label { background: #ff5ca8; }
+body.skin-diner .timer-btn { background: #fff6e3; color: #263238; border: 2px solid #168484; }
+.diner-neon {
+  position: absolute; right: 34px; top: 18px; color: #ff5ca8; font-family: var(--diner-script); font-size: 54px; line-height: 1;
+  text-shadow: 0 0 6px #ff8fc0, 0 0 18px #ff5ca8, 0 0 34px rgba(255,92,168,0.8); transform: rotate(-4deg); opacity: 0.72;
+}
+.diner-arch { position: absolute; right: -90px; bottom: -130px; width: 360px; height: 360px; border: 18px solid rgba(22,132,132,0.24); border-bottom: 0; border-radius: 50% 50% 0 0; }
+.diner-checker {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 34px; opacity: 0.78;
+  background: repeating-conic-gradient(#263238 0 25%, #fff6e3 0 50%) 0 0 / 34px 34px;
+}
+body.skin-diner.evening .backdrop { filter: brightness(0.86); }
+body.skin-diner.evening .card, body.skin-diner.evening .clock-unit, body.skin-diner.evening .weather { filter: brightness(0.92); }
+
+/* ---- Family Scrapbook: kraft paper, taped photos, washi and handwriting. */
+body.skin-scrapbook {
+  --page: #d9c3a5; --on-photo: #3d3026; --on-photo-muted: #756452; --photo-shadow: none;
+  --accent: #b6543f; --accent-soft: rgba(182,84,63,0.16);
+  --scrap-hand: "Marker Felt", "Chalkboard SE", "Comic Sans MS", cursive;
+}
+body.skin-scrapbook .backdrop {
+  background:
+    radial-gradient(rgba(96,70,45,0.16) 1px, transparent 1.5px) 0 0 / 9px 9px,
+    linear-gradient(145deg, #e4cfb2, #cdb08d);
+}
+body.skin-scrapbook .card {
+  --ink: #3d3026; --muted: #756452; --line: rgba(96,70,45,0.2); --control-bg: rgba(182,84,63,0.1);
+  position: relative; background: #fffaf0; border: 0; border-radius: 4px;
+  box-shadow: 0 3px 7px rgba(74,52,32,0.2), 0 14px 28px rgba(74,52,32,0.2);
+}
+body.skin-scrapbook .agenda { transform: rotate(-0.45deg); }
+body.skin-scrapbook .scores { transform: rotate(0.55deg); }
+body.skin-scrapbook .nest { transform: rotate(0.4deg); }
+body.skin-scrapbook .wear { transform: rotate(-0.55deg); background: #fff3c9; }
+body.skin-scrapbook .spotify { transform: rotate(0.3deg); }
+body.skin-scrapbook .card::before, body.skin-scrapbook .weather::before {
+  content: ""; position: absolute; top: -11px; left: 50%; width: 96px; height: 24px; margin-left: -48px; z-index: 2;
+  background: rgba(244,183,191,0.72); transform: rotate(-3deg); box-shadow: 0 1px 3px rgba(74,52,32,0.18);
+}
+body.skin-scrapbook .nest::before { background: rgba(166,205,226,0.75); transform: rotate(3deg); }
+body.skin-scrapbook .wear::before { background: rgba(178,216,178,0.75); }
+body.skin-scrapbook .card h2 { color: #8a4b3a; font-family: var(--scrap-hand); font-size: 23px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+body.skin-scrapbook .clock-unit { position: relative; background: #fffaf0; border: 0; border-radius: 4px; transform: rotate(-1.6deg); box-shadow: 0 12px 26px rgba(74,52,32,0.28); }
+body.skin-scrapbook .clock-unit::before { content: ""; position: absolute; top: -11px; left: 50%; width: 96px; height: 24px; margin-left: -48px; background: rgba(244,183,191,0.75); transform: rotate(3deg); }
+body.skin-scrapbook .weather { position: relative; background: #eef6fb; border: 0; border-radius: 4px; transform: rotate(0.5deg); color: var(--on-photo); box-shadow: 0 12px 26px rgba(74,52,32,0.24); }
+body.skin-scrapbook .flip, body.skin-scrapbook .fl-top, body.skin-scrapbook .fl-bot { background: transparent; box-shadow: none; }
+body.skin-scrapbook .flip { color: #3d3026; font-family: var(--scrap-hand); font-weight: 400; }
+body.skin-scrapbook .flip::after { display: none; }
+body.skin-scrapbook .tile { background: none; color: #b6543f; box-shadow: none; font-family: var(--scrap-hand); width: auto; }
+body.skin-scrapbook .tile::after { display: none; }
+body.skin-scrapbook .now-next { background: #fffaf0; border: 0; border-radius: 4px; color: #3d3026; transform: rotate(-0.25deg); }
+body.skin-scrapbook .timer-btn { background: #fffaf0; color: #3d3026; border-radius: 4px; box-shadow: 0 3px 8px rgba(74,52,32,0.2); }
+.scrap-photo { position: absolute; width: 150px; padding: 9px 9px 28px; background: #fffdf7; box-shadow: 0 10px 24px rgba(74,52,32,0.28); opacity: 0.72; }
+.scrap-picture { height: 104px; display: flex; align-items: center; justify-content: center; font-size: 58px; background: linear-gradient(145deg, #b9d9e8, #f4d8a8); }
+.scrap-caption { margin-top: 6px; color: #5d4a38; font-family: var(--scrap-hand); font-size: 16px; text-align: center; }
+.scrap-photo-1 { left: -42px; top: 118px; transform: rotate(-8deg); }
+.scrap-photo-2 { right: -46px; top: 150px; transform: rotate(7deg); }
+.scrap-photo-3 { left: -52px; bottom: 54px; transform: rotate(6deg); }
+.scrap-photo-4 { right: -40px; bottom: 70px; transform: rotate(-6deg); }
+.scrap-photo-2 .scrap-picture { background: linear-gradient(145deg, #f4c6c6, #f7e3ae); }
+.scrap-photo-3 .scrap-picture { background: linear-gradient(145deg, #c6dfc2, #f4d8a8); }
+.scrap-photo-4 .scrap-picture { background: linear-gradient(145deg, #e6d2ef, #f4c6c6); }
+.scrap-doodle { position: absolute; color: rgba(138,75,58,0.5); font-size: 34px; }
+.scrap-doodle-a { left: 48%; top: 18px; } .scrap-doodle-b { right: 24%; bottom: 52px; } .scrap-doodle-c { left: 22%; bottom: 48px; }
+body.skin-scrapbook.evening .backdrop { filter: brightness(0.82) sepia(0.14); }
+body.skin-scrapbook.evening .card, body.skin-scrapbook.evening .clock-unit, body.skin-scrapbook.evening .weather { filter: brightness(0.9) sepia(0.08); }
