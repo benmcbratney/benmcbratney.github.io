@@ -381,15 +381,13 @@ doesn't have `/countdowns` yet, the holidays still show.
 
 ## Looks (skins)
 
-The iPad has seven looks in the daily rotation and shows a different one each day, cycling through them in order. A persistent **Now / Next** strip under the clock and weather names the current or next calendar event; tap it for today's detail. The layout also changes with context: What to Wear gets more room in the morning, Spotify is promoted while music is playing, Scores is promoted during a live game, and the board quiets down in the evening.
+The iPad has five looks in the daily rotation and shows a different one each day, cycling through them in order. A persistent **Now / Next** strip under the clock and weather names the current or next calendar event; tap it for today's detail. The layout also changes with context: What to Wear gets more room in the morning, Spotify is promoted while music is playing, Scores is promoted during a live game, and the board quiets down in the evening.
 
 - **Glass:** the original. A weather photo behind frosted-glass panels.
-- **Corkboard:** the kitchen bulletin board. Cork in a wooden frame, cards as index cards and sticky notes pinned (or taped) at slight angles, headings in marker, and the clock on a big yellow sticky note.
 - **Record Shop:** black vinyl and orange labels, cream-on-charcoal shelf cards, a slowly spinning record and tonearm, and a "DJ FLIPTURN · 33⅓" sign.
 - **Garage / Winnie:** British racing green and cream, brass-trimmed cards, a gauge clock, a dashed route line, and Winnie the roadster parked behind the panels.
 - **Diner Menu:** chrome-and-teal menu cards with red script headings, a neon EAT sign, jukebox arch, and checkerboard floor trim.
 - **Family Scrapbook:** kraft paper, taped photo cards, washi tape, doodles, and handwritten headings.
-- **Bauhaus:** a mid-century poster. A cream page with big flat shapes (coral circle, mustard half-moon, teal quarter-circle) peeking out behind square, black-outlined cards with color-block labels, Futura type, and a mustard clock tile.
 
 **Bears game days** beat everything except a holiday's actual day (Thanksgiving Day, Christmas
 Day, Halloween, New Year's Day...), the kids' weekend included: any day the
@@ -422,9 +420,9 @@ Settings still win. If night mode starts before 11pm (⚙︎ → Night starts), 
 They use original drawings and Apple's emoji, not licensed characters or brands. In December, Christmas takes the weekends too. ⚙︎ → **Look** can also pin any of them, or
 pick "Kids' looks, every hour" to keep the hourly swap going all week.
 
-Bento is still available to pin or preview, but it no longer takes a day in the rotation. Every look except Glass skips the weather photo and turns darker once the sun is down. On a holiday,
+Every look except Glass skips the weather photo and turns darker once the sun is down. On a holiday,
 the holiday's own look takes over. To keep one look instead of rotating, pick it in ⚙︎ → **Look**.
-To preview one, add `?skin=cork` (or `glass`, `record`, `garage`, `diner`, `scrapbook`, `bento`, `bauhaus`, `hero`, `princess`, `cars`, `kids`, `bears`, `afterdark`) to the address.
+To preview one, add `?skin=record` (or `glass`, `garage`, `diner`, `scrapbook`, `hero`, `princess`, `cars`, `kids`, `bears`, `afterdark`) to the address.
 
 ## Holidays
 

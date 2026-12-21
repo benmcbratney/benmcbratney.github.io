@@ -682,18 +682,12 @@
   }
 
   // ------------------------------------------------------------- skins
-  // Seven looks for the hub, one per day in rotation (⚙︎ → Look can pin one instead):
+  // Five looks for the hub, one per day in rotation (⚙︎ → Look can pin one instead):
   //   glass  the weather photo behind frosted-glass panels (the original)
-  //   cork     the kitchen bulletin board: cork in a wood frame, pinned index cards
-  //            and sticky notes in marker, the clock on a yellow sticky note
-  //   bento    dark page with every tile in its own solid color
-  //   bauhaus  mid-century poster: cream page, big bold shapes, black-outlined
-  //            square cards with color-block labels, a mustard clock tile
   //   record   a record shop after hours: black vinyl, orange labels, shelf cards
   //   garage   Winnie's garage: British racing green, cream gauges, a roadster
   //   diner    a chrome-and-teal diner menu with neon and checkerboard trim
   //   scrapbook taped family-photo cards, washi tape, doodles and handwriting
-  // Bento remains available to pin/preview, but left the daily rotation.
   // Bears game days (any day the Bears play, from the Scores feed) get their own
   // look all day, ahead of everything but a holiday's actual day (Thanksgiving Day,
   // Christmas Day, Halloween...; see activeHoliday):
@@ -711,18 +705,15 @@
   //              live fire, emerald velvet and cream sofa, candles; gold-framed cards
   // All but glass swap the photo for a plain page and turn darker once the sun is
   // down (the "evening" class). Holidays bring their own look and use glass. Add
-  // ?skin=cork (or glass, record, garage, diner, scrapbook, bento, bauhaus,
-  // hero, princess, cars, kids, bears, afterdark)
+  // ?skin=record (or glass, garage, diner, scrapbook, hero, princess, cars,
+  // kids, bears, afterdark)
   // to preview one.
 
-  var SKINS = ["glass", "cork", "record", "garage", "diner", "scrapbook", "bauhaus"]; // the daily rotation
+  var SKINS = ["glass", "record", "garage", "diner", "scrapbook"]; // the daily rotation
   var WILDCARDS = ["hero", "princess", "cars"]; // weekends, taking turns hourly
-  var ALL_SKINS = SKINS.concat(["bento"], WILDCARDS, ["bears", "afterdark"]);
+  var ALL_SKINS = SKINS.concat(WILDCARDS, ["bears", "afterdark"]);
   var AFTER_DARK = [20, 23]; // 8pm until 11pm
-  var OLD_SKINS = { paper: "cork", soft: "bauhaus" }; // renamed looks, for saved settings and old links
   var skinPreview = (location.search.match(/(?:^|[?&])skin=(\w+)/) || [])[1] || "";
-  skinPreview = OLD_SKINS[skinPreview] || skinPreview;
-  settings.skin = OLD_SKINS[settings.skin] || settings.skin;
   var skinOn = "";
 
   // Today's (or a live, past-midnight) Bears game, or null.
@@ -997,12 +988,6 @@
         spark.style.setProperty("--sway", (Math.random() * 50 - 25) + "px");
         scene.appendChild(spark);
       }
-    },
-    bauhaus: function (scene) {
-      // Big flat shapes behind the panels, peeking out around the edges like a poster.
-      ["bh-circle", "bh-half", "bh-quarter", "bh-tri", "bh-dot"].forEach(function (cls) {
-        scene.appendChild(el("div", "bh-shape " + cls));
-      });
     },
     bears: function (scene, front) {
       var bg = el("div", "bears-bg");
