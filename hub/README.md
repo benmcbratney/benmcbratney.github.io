@@ -93,20 +93,28 @@ be in the Google Home app (not an old Nest account), on a personal Gmail account
 ## 4. Optional: Spotify "now playing" (~10 min, free)
 
 Adds a card under the calendar with album art, the song and artist, a progress bar,
-and ⏮ ⏯ ⏭ for whatever's playing on your Spotify account (phone, speaker, Echo, …).
-When nothing's playing the card hides and a **🎵 Music** button appears in the footer. **Tap the card (or 🎵 Music)** for a music picker: choose a
-speaker under "Play on", then tap something under **Recently played** (the playlists, albums
-and artists you played from lately, newest first, like the Spotify app's Recents) or a playlist
-(yours and ones you follow, up to 100).
+⏮ ⏯ ⏭, shuffle/repeat, speaker name, and volume controls for whatever's playing on
+your Spotify account (phone, speaker, Echo, …).
+When nothing's playing the card hides and a **🎵 Music** button appears in the footer. **Tap the card (or 🎵 Music)** for a kitchen-friendly music picker:
+choose a speaker or speaker group under "Play on", adjust volume/shuffle/repeat, search,
+then tap something under **Recently played** (playlists, albums, and artists), **Recent
+songs**, **Liked Songs**, or a playlist (yours and ones you follow, up to 200). Tap 📌
+on a playlist to pin favorites first; the picker remembers the last speaker on that iPad.
 Tapping a different speaker while music is playing moves it there. Smart speakers
 like Echo only appear while they're awake, so say "Alexa, open Spotify" (or play
 something on it once) and tap ↻. Seeing what's playing works on any account;
 **play/pause/skip and starting music need Spotify Premium** (Spotify's rule).
 
-> Connected Spotify before the music picker or Recently played existed? Redeploy the Worker,
-> re-run step 4 (`/spotify/connect`) once and replace `SPOTIFY_REFRESH_TOKEN`, because
-> playlists and recents each need an extra permission. Until then the picker says so where
-> the recents would be, and playlists still work.
+Spotify's API accepts only **one** Connect target at a time, so the picker cannot create
+an ad-hoc multi-speaker group. Create multi-room groups in Alexa, Google Home, or Sonos;
+the group then appears in "Play on" as one speaker (likely groups are labeled and sorted
+near the top).
+
+> Connected Spotify before the music picker, Recently played, or Liked Songs existed?
+> Redeploy the Worker, re-run step 4 (`/spotify/connect`) once and replace
+> `SPOTIFY_REFRESH_TOKEN`, because playlists, recents, and Liked Songs each need an extra
+> permission. Until then the picker says so where those sections would be, and the rest
+> still works.
 
 > If you set up the Worker before Spotify support existed, re-paste the latest
 > `worker/worker.js` into the Cloudflare editor and Deploy first.
@@ -316,7 +324,15 @@ doesn't have `/countdowns` yet, the holidays still show.
 ## How it behaves
 
 - Refreshes chores/groceries every minute, thermostats every 2 min, calendar every 5 min, weather every 15 min,
-  Spotify every 10 s while playing (30 s otherwise).
+  Spotify every 10 s while playing (30 s otherwise). The Worker briefly caches parsed calendar/countdown,
+  sports/news/headlines, Nest, Todoist project IDs, Spotify now-playing, and Spotify playlists/recents so
+  the iPad and TVs do not repeat the same upstream work; speakers are always fetched fresh, and brief
+  upstream failures serve the last good Worker response where available. Settings shows the deployed
+  Worker version from its authenticated `/health` route.
+- The wall iPad keeps last-known-good snapshots of weather, calendar, lists, thermostats, scores, countdowns
+  and Kids quick-adds in local storage. After a reload or brief outage it paints those immediately (calendar
+  notes are not stored), then replaces them as fresh data arrives. Cards whose visible content has not changed
+  are not rebuilt, which keeps the rotating skins smooth on the old iPad.
 - Header shows current conditions plus a 5-day forecast strip (rain chance shown when it's 20% or more).
 - Calendar: tap any day (in any Calendar style) for a big pop-up of that day: each event's full time range,
   location, which calendar it's on, and its notes (from the event description, with HTML and Meet links stripped).

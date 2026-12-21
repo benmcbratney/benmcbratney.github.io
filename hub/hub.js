@@ -102,6 +102,65 @@
     });
   }
 
+  // ------------------------------------------------------------- snapshots + render guards
+  // Last-known-good data for reloads and brief Wi-Fi/API outages. Snapshots are
+  // tied to this Worker's URL (and weather location/calendar length where those
+  // matter), so changing setup does not resurrect another household's data.
+  var SNAPSHOT_KEY = "homehub.snapshots.v1";
+  var snapshotAt = {}; // source -> epoch ms of the data currently on screen
+  var snapshots = {};
+  try { snapshots = JSON.parse(localStorage.getItem(SNAPSHOT_KEY) || "{}") || {}; } catch (e) { snapshots = {}; }
+
+  function snapshotScope(name) {
+    var scope = settings.workerUrl.replace(/\/+$/, "");
+    if (name === "weather") scope += "|" + settings.lat + "," + settings.lon;
+    if (name === "calendar") scope += "|" + calendarDays();
+    return scope;
+  }
+
+  function saveSnapshot(name, data) {
+    if (demo || !data) return;
+    try {
+      var copy = JSON.parse(JSON.stringify(data));
+      // Event notes can be long and are the most private part of a calendar;
+      // the wall only needs titles/times/locations to stay useful offline.
+      if (name === "calendar" && copy.events) {
+        copy.events.forEach(function (e) { e.description = null; });
+      }
+      var encoded = JSON.stringify(copy);
+      if (encoded.length > 250000) return;
+      snapshots[name] = { at: Date.now(), scope: snapshotScope(name), data: copy };
+      snapshotAt[name] = snapshots[name].at;
+      localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snapshots));
+    } catch (e) {}
+  }
+
+  function readSnapshot(name, maxAgeMs) {
+    if (demo) return null;
+    var snap = snapshots[name];
+    if (!snap || snap.scope !== snapshotScope(name) || !snap.at) return null;
+    if (Date.now() - snap.at > maxAgeMs) return null;
+    snapshotAt[name] = snap.at;
+    try { return JSON.parse(JSON.stringify(snap.data)); } catch (e) { return null; }
+  }
+
+  function staleNote(name) {
+    return snapshotAt[name] ? " · showing " + fmtTime(new Date(snapshotAt[name])) + " data" : "";
+  }
+
+  // Cheap unchanged-render guard. Callers include the time/skin inputs that can
+  // change what is drawn, so this skips DOM rebuilding only when the visible
+  // result would be identical.
+  var renderSignatures = {};
+  function unchangedRender(name, value) {
+    var sig;
+    try { sig = JSON.stringify(value); } catch (e) { return false; }
+    if (renderSignatures[name] === sig) return true;
+    renderSignatures[name] = sig;
+    return false;
+  }
+  function forgetRender(name) { delete renderSignatures[name]; }
+
   // ------------------------------------------------------------- status line
 
   var problems = {};
@@ -114,10 +173,13 @@
   function renderStatus() {
     var keys = Object.keys(problems);
     var t = $("status-text");
-    t.className = keys.length ? "warn" : "";
-    if (keys.length) t.textContent = "Trouble with " + keys.map(function (k) { return k + " (" + problems[k] + ")"; }).join(", ");
-    else if (demo) t.textContent = "Demo data — tap ⚙︎ to connect your calendar and Todoist";
-    else t.textContent = lastSync ? "Updated " + fmtTime(lastSync) : "Loading…";
+    var cls = keys.length ? "warn" : "";
+    var text = keys.length
+      ? "Trouble with " + keys.map(function (k) { return k + " (" + problems[k] + ")"; }).join(", ")
+      : demo ? "Demo data — tap ⚙︎ to connect your calendar and Todoist"
+      : lastSync ? "Updated " + fmtTime(lastSync) : "Loading…";
+    if (t.className !== cls) t.className = cls;
+    if (t.textContent !== text) t.textContent = text;
   }
 
   // ------------------------------------------------------------- clock + night mode
@@ -1004,13 +1066,19 @@
   // ------------------------------------------------------------- family
   // The Worker's /family also carries the Kids list's one-tap buttons.
 
+  function applyFamily(data) {
+    kidsQuickAdd = data.kidsQuickAdd || [];
+    if (!$("picker").hidden && pickerList === "chores") renderChips();
+  }
+
   function loadFamily() {
     if (demo) {
       kidsQuickAdd = ["Kid One school clothes", "Kid Two school clothes", "More pull-ups"];
       return Promise.resolve();
     }
     return api("/family").then(function (data) {
-      kidsQuickAdd = data.kidsQuickAdd || [];
+      saveSnapshot("family", data);
+      applyFamily(data);
     }).catch(function () {});
   }
 
@@ -1101,6 +1169,79 @@
     return w;
   }
 
+  function applyWeather(d) {
+    var c = d.current, day = d.daily;
+    // Re-label clear/cloudy codes by cloud-cover % (see skyCode) everywhere they're shown.
+    c.weather_code = skyCode(c.weather_code, c.cloud_cover);
+    if (d.hourly && d.hourly.weather_code && d.hourly.cloud_cover) {
+      d.hourly.weather_code = d.hourly.weather_code.map(function (code, j) { return skyCode(code, d.hourly.cloud_cover[j]); });
+    }
+    dailyWx = day;
+    hourlyWx = d.hourly;
+    currentWx = { code: c.weather_code, isDay: !!c.is_day, tempF: c.temperature_2m };
+    updateBackdrop();
+    storePrecip(d);
+    if (day.sunrise && day.sunset) {
+      sun = { rise: parseWall(day.sunrise[0]), set: parseWall(day.sunset[0]) };
+      updateBackdrop();
+    }
+    if (unchangedRender("weather", [
+      ymd(new Date()), new Date().getHours(), settings.placeName,
+      c.temperature_2m, c.apparent_temperature, c.weather_code, c.is_day, c.wind_speed_10m,
+      day, d.hourly && d.hourly.weather_code, d.hourly && d.hourly.cloud_cover,
+    ])) {
+      renderWearCard();
+      if (!$("hourly").hidden) renderHourly();
+      return;
+    }
+    var now = wmo(c.weather_code, c.is_day);
+    var box = $("weather");
+    box.innerHTML = "";
+
+    // 5-day strip: today + the next four days.
+    var strip = el("div", "wx-strip");
+    for (var i = 0; i < Math.min(5, day.time ? day.time.length : 0); i++) {
+      var dd = parseWall(day.time[i]);
+      var cell = el("div", "fc-day" + (i === 0 ? " today" : ""));
+      cell.appendChild(el("div", "fc-name", i === 0 ? "Today" : DAY_NAMES[dd.getDay()].slice(0, 3)));
+      var ic = el("div", "fc-icon");
+      var dc = daytimeCode(i);
+      ic.innerHTML = wxSvg(dc);
+      ic.title = wmo(dc, 1)[1];
+      cell.appendChild(ic);
+      var temps = el("div", "fc-temp");
+      temps.appendChild(el("b", null, Math.round(day.temperature_2m_max[i]) + "°"));
+      temps.appendChild(document.createTextNode(" " + Math.round(day.temperature_2m_min[i]) + "°"));
+      cell.appendChild(temps);
+      var pop = day.precipitation_probability_max[i];
+      cell.appendChild(el("div", "fc-pop", pop >= 20 ? "💧" + pop + "%" : "\u00a0"));
+      strip.appendChild(cell);
+    }
+
+    // Left: big icon + temperature with the details underneath. Right: the 5-day strip.
+    var nowBox = el("div", "wx-now");
+    nowBox.appendChild(el("span", "wx-icon", now[0]));
+    nowBox.appendChild(el("span", "wx-temp", Math.round(c.temperature_2m) + "°"));
+
+    var detail = el("div", "wx-detail");
+    detail.appendChild(el("b", null, now[1]));
+    detail.appendChild(document.createTextNode(" · feels " + Math.round(c.apparent_temperature) + "°"));
+    var line2 = "Wind " + Math.round(c.wind_speed_10m) + " mph";
+    if (sun) {
+      var t = new Date();
+      line2 += " · " + (t < sun.rise ? "Sunrise " + fmtTime(sun.rise) : t < sun.set ? "Sunset " + fmtTime(sun.set) : settings.placeName);
+    }
+    detail.appendChild(el("div", null, line2));
+
+    var left = el("div", "wx-left");
+    left.appendChild(nowBox);
+    left.appendChild(detail);
+    box.appendChild(left);
+    box.appendChild(strip);
+    renderWearCard();
+    if (!$("hourly").hidden) renderHourly();
+  }
+
   function loadWeather() {
     var url = "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(settings.lat) +
       "&longitude=" + encodeURIComponent(settings.lon) +
@@ -1111,70 +1252,11 @@
     return fetch(url, { cache: "no-store" })
       .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(function (d) {
-        var c = d.current, day = d.daily;
-        // Re-label clear/cloudy codes by cloud-cover % (see skyCode) everywhere they're shown.
-        c.weather_code = skyCode(c.weather_code, c.cloud_cover);
-        if (d.hourly && d.hourly.weather_code && d.hourly.cloud_cover) {
-          d.hourly.weather_code = d.hourly.weather_code.map(function (code, j) { return skyCode(code, d.hourly.cloud_cover[j]); });
-        }
-        dailyWx = day;
-        hourlyWx = d.hourly;
-        currentWx = { code: c.weather_code, isDay: !!c.is_day, tempF: c.temperature_2m };
-        updateBackdrop();
-        storePrecip(d);
-        if (day.sunrise && day.sunset) {
-          sun = { rise: parseWall(day.sunrise[0]), set: parseWall(day.sunset[0]) };
-          updateBackdrop();
-        }
-        var now = wmo(c.weather_code, c.is_day);
-        var box = $("weather");
-        box.innerHTML = "";
-
-        // 5-day strip: today + the next four days.
-        var strip = el("div", "wx-strip");
-        for (var i = 0; i < Math.min(5, day.time ? day.time.length : 0); i++) {
-          var dd = parseWall(day.time[i]);
-          var cell = el("div", "fc-day" + (i === 0 ? " today" : ""));
-          cell.appendChild(el("div", "fc-name", i === 0 ? "Today" : DAY_NAMES[dd.getDay()].slice(0, 3)));
-          var ic = el("div", "fc-icon");
-          var dc = daytimeCode(i);
-          ic.innerHTML = wxSvg(dc);
-          ic.title = wmo(dc, 1)[1];
-          cell.appendChild(ic);
-          var temps = el("div", "fc-temp");
-          temps.appendChild(el("b", null, Math.round(day.temperature_2m_max[i]) + "°"));
-          temps.appendChild(document.createTextNode(" " + Math.round(day.temperature_2m_min[i]) + "°"));
-          cell.appendChild(temps);
-          var pop = day.precipitation_probability_max[i];
-          cell.appendChild(el("div", "fc-pop", pop >= 20 ? "💧" + pop + "%" : "\u00a0"));
-          strip.appendChild(cell);
-        }
-
-        // Left: big icon + temperature with the details underneath. Right: the 5-day strip.
-        var nowBox = el("div", "wx-now");
-        nowBox.appendChild(el("span", "wx-icon", now[0]));
-        nowBox.appendChild(el("span", "wx-temp", Math.round(c.temperature_2m) + "°"));
-
-        var detail = el("div", "wx-detail");
-        detail.appendChild(el("b", null, now[1]));
-        detail.appendChild(document.createTextNode(" · feels " + Math.round(c.apparent_temperature) + "°"));
-        var line2 = "Wind " + Math.round(c.wind_speed_10m) + " mph";
-        if (sun) {
-          var t = new Date();
-          line2 += " · " + (t < sun.rise ? "Sunrise " + fmtTime(sun.rise) : t < sun.set ? "Sunset " + fmtTime(sun.set) : settings.placeName);
-        }
-        detail.appendChild(el("div", null, line2));
-
-        var left = el("div", "wx-left");
-        left.appendChild(nowBox);
-        left.appendChild(detail);
-        box.appendChild(left);
-        box.appendChild(strip);
-        renderWearCard();
-        if (!$("hourly").hidden) renderHourly();
+        saveSnapshot("weather", d);
+        applyWeather(d);
         setProblem("weather", null);
       })
-      .catch(function (e) { setProblem("weather", e.message); });
+      .catch(function (e) { setProblem("weather", e.message + staleNote("weather")); });
   }
 
   // ------------------------------------------------------------- what to wear
@@ -1273,7 +1355,8 @@
     var wear = outfit(new Date());
     $("wear-card").hidden = !wear;
     layoutColumns();
-    if (!wear) return;
+    if (!wear) { forgetRender("wear"); return; }
+    if (unchangedRender("wear", [skinOn, wear])) return;
     $("wear-title").textContent = "What to wear " + wear.when.toLowerCase();
     var box = $("wear-items");
     box.innerHTML = "";
@@ -1466,17 +1549,22 @@
   var sports = null;
   var DAY_MS = 864e5;
 
+  function applySports(data) {
+    sports = data.teams || [];
+    layoutColumns();
+    tickClock(); // a Bears game day switches the look right away
+    if (!$("scores-modal").hidden) renderScores();
+  }
+
   function loadSports() {
     var p = demo ? Promise.resolve(demoSports()) : api("/sports");
     return p.then(function (data) {
-      sports = data.teams || [];
-      layoutColumns();
-      tickClock(); // a Bears game day switches the look right away
-      if (!$("scores-modal").hidden) renderScores();
+      saveSnapshot("sports", data);
+      applySports(data);
       setProblem("scores", null);
     }).catch(function (e) {
       if (/HTTP 404/.test(e.message)) { sports = null; layoutColumns(); return; } // older Worker
-      setProblem("scores", e.message);
+      setProblem("scores", e.message + staleNote("sports"));
     });
   }
 
@@ -1519,10 +1607,12 @@
 
   // Compact two-column grid under the calendar (today/tomorrow's games only). Returns false
   // when nobody's playing, which hides the card.
+  var scoreCardShown = false;
   function renderScoreCard() {
     var box = $("scores-mini");
+    if (unchangedRender("scores-mini", [ymd(new Date()), sports])) return scoreCardShown;
     box.innerHTML = "";
-    if (!sports) return false;
+    if (!sports) { scoreCardShown = false; return false; }
     var now = new Date();
     // Only teams with a game yesterday, today or tomorrow.
     var today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -1559,11 +1649,13 @@
       tile.appendChild(main);
       box.appendChild(tile);
     });
-    return shown.length > 0;
+    scoreCardShown = shown.length > 0;
+    return scoreCardShown;
   }
   $("scores-card").addEventListener("click", function () { openScores(); });
 
   function renderScores() {
+    if (unchangedRender("scores-list", [ymd(new Date()), sports])) return;
     var box = $("scores-list");
     box.innerHTML = "";
     if (!sports) { box.appendChild(el("div", "music-note", "Loading scores…")); return; }
@@ -1634,22 +1726,32 @@
 
   var events = [];
 
+  function applyCalendar(data) {
+    events = (data.events || []).map(function (e) {
+      return {
+        title: e.title, location: e.location, allDay: e.allDay, color: e.color, calendar: e.calendar,
+        description: e.description || null,
+        start: parseWall(e.start), end: parseWall(e.end || e.start),
+      };
+    });
+    renderAgenda();
+    if (!$("day-modal").hidden) renderDay();
+    tickClock(); // refresh the night screen's "Next:" line
+  }
+
   function loadCalendar() {
-    var days = Math.max(1, Math.min(14, +settings.days || 5));
+    var days = calendarDays();
     var p = demo ? Promise.resolve(demoCalendar()) : api("/calendar?days=" + days);
     return p.then(function (data) {
-      events = data.events.map(function (e) {
-        return {
-          title: e.title, location: e.location, allDay: e.allDay, color: e.color, calendar: e.calendar,
-          description: e.description || null,
-          start: parseWall(e.start), end: parseWall(e.end || e.start),
-        };
-      });
-      renderAgenda();
-      if (!$("day-modal").hidden) renderDay();
-      tickClock(); // refresh the night screen's "Next:" line
-      setProblem("calendar", data.errors && data.errors.length ? data.errors.join("; ") : null);
-    }).catch(function (e) { setProblem("calendar", e.message); });
+      // A response with some feed errors still has useful events; an all-feeds
+      // failure should not overwrite the last good snapshot.
+      if (!data.errors || !data.errors.length || (data.events && data.events.length)) {
+        saveSnapshot("calendar", data);
+      }
+      applyCalendar(data);
+      setProblem("calendar", data.errors && data.errors.length
+        ? data.errors.join("; ") + staleNote("calendar") : null);
+    }).catch(function (e) { setProblem("calendar", e.message + staleNote("calendar")); });
   }
 
   // ---- day pop-up: tap a day in any calendar style for a big view with every detail
@@ -1911,22 +2013,33 @@
 
   function renderAgenda() {
     var style = settings.calendarStyle || "list";
+    var now = new Date();
+    var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var days = calendarDays();
+    // Most minutes change nothing visible. Only include the minute when a
+    // countdown/now line/past-or-now state can actually move.
+    var minuteSensitive = style === "timeline" || style === "focus" || events.some(function (e) {
+      return !e.allDay && (
+        (e.start <= now && e.end > now) ||
+        (e.start > now && e.start - now <= 60 * 60 * 1000) ||
+        Math.abs(e.start - now) < 2 * 60 * 1000 ||
+        Math.abs(e.end - now) < 2 * 60 * 1000
+      );
+    });
+    if (unchangedRender("agenda", [
+      style, days, ymd(today), minuteSensitive ? Math.floor(now.getTime() / 60000) : "", events,
+    ])) return;
     $("agenda").className = "agenda-list cal-" + style;
     if (style !== "list") {
       var bx = $("agenda");
       bx.innerHTML = "";
-      var n = new Date(), t = new Date(n.getFullYear(), n.getMonth(), n.getDate());
-      var nd = Math.max(1, Math.min(14, +settings.days || 5));
-      if (style === "week") renderWeek(bx, n, t, nd);
-      else if (style === "timeline") renderTimeline(bx, n, t, nd);
-      else renderFocus(bx, n, t, nd);
+      if (style === "week") renderWeek(bx, now, today, days);
+      else if (style === "timeline") renderTimeline(bx, now, today, days);
+      else renderFocus(bx, now, today, days);
       return;
     }
     var box = $("agenda");
     box.innerHTML = "";
-    var now = new Date();
-    var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    var days = Math.max(1, Math.min(14, +settings.days || 5));
 
     for (var i = 0; i < days; i++) {
       var day = addDays(today, i);
@@ -1969,6 +2082,7 @@
   // Night screen forecast: a drawn icon (emoji drew as blank boxes on the wall iPad)
   // followed by "Tomorrow: Clear · 66° / 41° · 10% precip".
   function renderNightForecast(box, now) {
+    if (unchangedRender("night-forecast", [ymd(now), now.getHours() < 12, dailyWx])) return;
     box.innerHTML = "";
     if (!dailyWx || !dailyWx.time) return;
     var target = now.getHours() < 12 ? now : addDays(now, 1);
@@ -2004,17 +2118,24 @@
   var CAL_SECONDS = 60, COUNTDOWN_SECONDS = 60;
   var showingCountdown = false, flipping = false;
 
+  function applyTagged(data) {
+    tagged = [];
+    (data.events || []).forEach(function (e) {
+      var m = LEAD_EMOJI.exec((e.title || "").trim());
+      if (!m) return;
+      var label = e.title.trim().slice(m[0].length).replace(/⏳️?|\bcountdown\b\s*:?/ig, "").trim();
+      tagged.push({ icon: m[1], label: label || e.title, allDay: e.allDay, start: parseWall(e.start), end: parseWall(e.end || e.start) });
+    });
+    if (showingCountdown) renderCountdown();
+  }
+
   function loadTagged() {
     var p = demo ? Promise.resolve(demoTagged()) : api("/countdowns");
     return p.then(function (data) {
-      tagged = [];
-      (data.events || []).forEach(function (e) {
-        var m = LEAD_EMOJI.exec((e.title || "").trim());
-        if (!m) return;
-        var label = e.title.trim().slice(m[0].length).replace(/⏳️?|\bcountdown\b\s*:?/ig, "").trim();
-        tagged.push({ icon: m[1], label: label || e.title, allDay: e.allDay, start: parseWall(e.start), end: parseWall(e.end || e.start) });
-      });
-      if (showingCountdown) renderCountdown();
+      if (!data.errors || !data.errors.length || (data.events && data.events.length)) {
+        saveSnapshot("countdowns", data);
+      }
+      applyTagged(data);
     }).catch(function () {}); // an older Worker without /countdowns: the card just never flips
   }
 
@@ -2026,9 +2147,10 @@
 
   function renderCountdown() {
     var now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var list = nextTagged(now);
+    if (unchangedRender("countdown", [ymd(today), list])) return;
     var box = $("countdown-list");
     box.innerHTML = "";
-    var list = nextTagged(now);
     box.className = "countdown-list" + (list.length === 1 ? " one" : "");
     list.forEach(function (e) {
       var d = new Date(e.start.getFullYear(), e.start.getMonth(), e.start.getDate());
@@ -2090,23 +2212,28 @@
 
   var lists = { chores: [], grocery: [] };
 
+  function applyLists(data) {
+    lists.chores = data.chores || [];
+    lists.grocery = data.grocery || [];
+    learnGroceries(lists.grocery);
+    if (!$("picker").hidden) renderChips();
+    renderList("chores");
+    renderList("grocery");
+  }
+
   var demoLoaded = false;
   function loadLists() {
     if (demo && demoLoaded) return Promise.resolve(); // keep demo taps from resetting
     demoLoaded = demo;
     var p = demo ? Promise.resolve(demoLists()) : api("/todoist/lists");
     return p.then(function (data) {
-      lists.chores = data.chores || [];
-      lists.grocery = data.grocery || [];
-      learnGroceries(lists.grocery);
-      if (!$("picker").hidden) renderChips();
-      renderList("chores");
-      renderList("grocery");
+      saveSnapshot("lists", data);
+      applyLists(data);
       var missing = [];
       if (data.chores === null) missing.push("Chores");
       if (data.grocery === null) missing.push("Groceries");
       setProblem("todoist", missing.length ? "no project named " + missing.join(" / ") : null);
-    }).catch(function (e) { setProblem("todoist", e.message); });
+    }).catch(function (e) { setProblem("todoist", e.message + staleNote("lists")); });
   }
 
   function visibleChores() {
@@ -2122,7 +2249,11 @@
     var items = name === "chores" ? visibleChores() : lists.grocery;
     $(name + "-count").textContent = items.length;
     $("pill-" + name).classList.toggle("has-items", items.length > 0);
-    if ($("picker").hidden || pickerList !== name) return;
+    if ($("picker").hidden || pickerList !== name) {
+      forgetRender("list-" + name);
+      return;
+    }
+    if (unchangedRender("list-" + name, [ymd(new Date()), items])) return;
     var ul = $("picker-tasks");
     ul.innerHTML = "";
     if (!items.length) {
@@ -2160,6 +2291,7 @@
       setTimeout(function () {
         if (demo || !task.recurring) {
           lists[name] = lists[name].filter(function (t) { return t !== task; });
+          saveSnapshot("lists", lists);
           renderList(name);
           if (name === "chores" && !visibleChores().length) celebrate();
         } else {
@@ -2252,8 +2384,13 @@
 
   function renderChips() {
     var list = pickerList, box = $("picker-chips");
-    box.innerHTML = "";
     var choices = PICKERS[list].choices();
+    if (unchangedRender("chips", [
+      list, choices,
+      choices.map(function (name) { return onList(list, name); }),
+      pendingAdds,
+    ])) return;
+    box.innerHTML = "";
     if (!choices.length) box.appendChild(el("div", "empty", "No quick-add buttons yet — see KIDS_QUICK_ADD in the README."));
     choices.forEach(function (name) {
       var on = onList(list, name), busy = pendingAdds[list + ":" + norm(name)];
@@ -2278,6 +2415,7 @@
       : api("/todoist/add", { method: "POST", body: { list: list, content: content } });
     p.then(function (task) {
       lists[list].push(task);
+      saveSnapshot("lists", lists);
       if (list === "grocery") learnGroceries([task]);
       renderList(list);
     }).catch(function (e) {
@@ -2315,17 +2453,22 @@
   function cToF(c) { return Math.round(c * 9 / 5 + 32); }
   function fToC(f) { return Math.round((f - 32) * 5 / 9 * 100) / 100; }
 
+  function applyNest(data) {
+    thermostats = data.thermostats || [];
+    renderNest();
+  }
+
   function loadNest() {
     if (demo && !demoThermostatList) demoThermostatList = demoThermostats(); // keep demo taps
     var p = demo ? Promise.resolve({ thermostats: demoThermostatList }) : api("/nest");
     return p.then(function (data) {
-      thermostats = data.thermostats || [];
-      renderNest();
+      saveSnapshot("nest", data);
+      applyNest(data);
       setProblem("thermostat", null);
     }).catch(function (e) {
       // An older Worker without Nest support answers 404: just hide the card.
       if (/HTTP 404/.test(e.message)) { thermostats = []; renderNest(); return; }
-      setProblem("thermostat", e.message);
+      setProblem("thermostat", e.message + staleNote("nest"));
     });
   }
 
@@ -2343,7 +2486,12 @@
     var show = thermostats.length > 0;
     card.hidden = !show;
     layoutColumns();
-    if (!show) return;
+    if (!show) { forgetRender("nest"); return; }
+    var pending = {};
+    Object.keys(pendingSet).forEach(function (id) {
+      pending[id] = { heatF: pendingSet[id].heatF, coolF: pendingSet[id].coolF };
+    });
+    if (unchangedRender("nest", [thermostats, pending, pendingMode, nestModalId])) return;
     $("nest-title").textContent = thermostats.length > 1 ? "Thermostats" : "Thermostat";
 
     var box = $("nest");
@@ -2437,11 +2585,15 @@
     }) : api("/nest/set", { method: "POST", body: body });
     send.then(function () {
       if (pendingSet[t.id] === p) delete pendingSet[t.id];
-      if (demo) renderNest(); else setTimeout(loadNest, 3000);
+      if (body.heatC != null) t.heatC = body.heatC;
+      if (body.coolC != null) t.coolC = body.coolC;
+      saveSnapshot("nest", { thermostats: thermostats });
+      renderNest();
+      if (!demo) setTimeout(loadNest, 3000);
     }).catch(function (e) {
       if (pendingSet[t.id] === p) delete pendingSet[t.id];
       renderNest();
-      setProblem("thermostat", e.message);
+      setProblem("thermostat", e.message + staleNote("nest"));
     });
   }
 
@@ -2537,12 +2689,13 @@
       }
       t.hvac = "OFF";
       delete pendingMode[t.id];
+      saveSnapshot("nest", { thermostats: thermostats });
       renderNest();
       if (!demo) setTimeout(loadNest, 3000);
     }).catch(function (e) {
       delete pendingMode[t.id];
       renderNest();
-      setProblem("thermostat", e.message);
+      setProblem("thermostat", e.message + staleNote("nest"));
     });
   }
 
@@ -2715,21 +2868,34 @@
     });
   }
 
-  // Once Spotify is set up the card stays put, so there's always something to tap
-  // for the music picker; when nothing's playing it just says so.
   // The card only shows while something's loaded on Spotify (playing or paused). With
   // nothing playing it hides, and a 🎵 Music button in the footer opens the picker instead.
   function renderSpotify() {
     var show = !!(spotify && spotify.active);
     $("spotify-card").hidden = !show;
     $("open-music").hidden = !spotify || show;
-    if (!show) return;
+    if (!show) { forgetRender("spotify"); return; }
+    if (unchangedRender("spotify", [
+      spotify.title, spotify.artist, spotify.album, spotify.art, spotify.playing,
+      spotify.device, spotify.deviceId, spotify.volumePercent, spotify.supportsVolume,
+      spotify.shuffle, spotify.repeat, spotify.contextUri, spotify.uri,
+    ])) {
+      renderSpotifyProgress();
+      return;
+    }
     $("sp-title").textContent = spotify.title || "";
     $("sp-artist").textContent = spotify.artist || "";
     $("sp-art").style.backgroundImage = spotify.art ? "url(\"" + spotify.art + "\")" : "";
     $("spotify-card").classList.toggle("paused", !spotify.playing);
     $("sp-icon-play").style.display = spotify.playing ? "none" : "";
     $("sp-icon-pause").style.display = spotify.playing ? "" : "none";
+    $("sp-device").textContent = spotify.device ? "🔊 " + spotify.device : "";
+    $("sp-shuffle").classList.toggle("on", !!spotify.shuffle);
+    $("sp-repeat").classList.toggle("on", !!spotify.repeat && spotify.repeat !== "off");
+    $("sp-repeat").textContent = spotify.repeat === "track" ? "↻¹" : "↻";
+    var canVolume = !!spotify.supportsVolume && spotify.volumePercent != null;
+    $("sp-vol-down").disabled = $("sp-vol-up").disabled = !canVolume;
+    $("sp-volume").textContent = canVolume ? spotify.volumePercent + "%" : "";
     renderSpotifyProgress();
   }
 
@@ -2741,33 +2907,80 @@
     if (spotify.playing && ms > spotify.durationMs + 1500 && Date.now() - spotifyAt > 3000) loadSpotify();
   }
 
+  function sendSpotifyControl(body, optimistic) {
+    if (optimistic) optimistic();
+    renderSpotify();
+    if (!$("music").hidden) renderMusic();
+    if (demo) return Promise.resolve(true);
+    return api("/spotify/control", { method: "POST", body: body })
+      .then(function () { setTimeout(loadSpotify, 700); return true; })
+      .catch(function (e) {
+        setProblem("spotify", e.message);
+        if (!$("music").hidden) musicError("Spotify said no: " + e.message);
+        loadSpotify();
+        return false;
+      });
+  }
+
   function spotifyControl(action) {
     if (!spotify) return;
     if (action === "toggle") action = spotify.playing ? "pause" : "play";
-    // Show the change right away; the next poll confirms it.
-    if (action === "pause" || action === "play") {
-      spotify.progressMs += spotify.playing ? Date.now() - spotifyAt : 0;
-      spotifyAt = Date.now();
-      spotify.playing = action === "play";
-      renderSpotify();
-    }
-    if (demo) return;
-    api("/spotify/control", { method: "POST", body: { action: action } })
-      .then(function () { setTimeout(loadSpotify, 700); })
-      .catch(function (e) { setProblem("spotify", e.message); loadSpotify(); });
+    sendSpotifyControl({ action: action, deviceId: spotify.deviceId || undefined }, function () {
+      if (action === "pause" || action === "play") {
+        spotify.progressMs += spotify.playing ? Date.now() - spotifyAt : 0;
+        spotifyAt = Date.now();
+        spotify.playing = action === "play";
+      }
+    });
   }
   var spButtons = document.querySelectorAll("#spotify-card [data-sp]");
   for (var sb = 0; sb < spButtons.length; sb++) {
-    spButtons[sb].addEventListener("click", function (ev) { spotifyControl(ev.currentTarget.getAttribute("data-sp")); });
+    spButtons[sb].addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      spotifyControl(ev.currentTarget.getAttribute("data-sp"));
+    });
   }
+  $("sp-shuffle").addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    if (!spotify) return;
+    var next = !spotify.shuffle;
+    sendSpotifyControl({ action: "shuffle", state: next, deviceId: spotify.deviceId || undefined }, function () {
+      spotify.shuffle = next;
+    });
+  });
+  $("sp-repeat").addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    if (!spotify) return;
+    var next = spotify.repeat === "off" ? "context" : spotify.repeat === "context" ? "track" : "off";
+    sendSpotifyControl({ action: "repeat", state: next, deviceId: spotify.deviceId || undefined }, function () {
+      spotify.repeat = next;
+    });
+  });
+  function stepSpotifyVolume(delta) {
+    if (!spotify || spotify.volumePercent == null) return;
+    var next = Math.max(0, Math.min(100, spotify.volumePercent + delta));
+    sendSpotifyControl({ action: "volume", volumePercent: next, deviceId: spotify.deviceId || undefined }, function () {
+      spotify.volumePercent = next;
+      syncMusicVolume(next);
+    });
+  }
+  $("sp-vol-down").addEventListener("click", function (ev) { ev.stopPropagation(); stepSpotifyVolume(-10); });
+  $("sp-vol-up").addEventListener("click", function (ev) { ev.stopPropagation(); stepSpotifyVolume(10); });
 
   // ------------------------------------------------------------- music picker
-  // Tap the Spotify card: pick a speaker ("Play on"), then something you played recently
-  // (playlists, albums and artists) or one of your playlists.
+  // Tap the Spotify card: pick a speaker or speaker group ("Play on"), then
+  // something recent, a recent song, Liked Songs, or a playlist. Spotify's API
+  // accepts only one Connect target; Alexa/Google/Sonos groups are that target.
 
-  var library = null;       // { playlists, recents, devices } from the Worker
-  var musicDevice = null;   // chosen speaker id
+  var library = null;       // { playlists, recents, recentTracks, likedSongs, devices } from the Worker
+  var musicDevice = null;   // chosen speaker/group id
   var musicBusy = null;     // playlist uri or device id being sent
+  var musicQuery = "";
+  var musicVolumeTimer = null;
+  var musicPins = [];
+  try { musicPins = JSON.parse(localStorage.getItem("homehub.musicPins") || "[]") || []; } catch (e) { musicPins = []; }
+  var rememberedMusicDevice = null;
+  try { rememberedMusicDevice = localStorage.getItem("homehub.musicDevice"); } catch (e) {}
   var DEVICE_ICONS = { Computer: "💻", Smartphone: "📱", Tablet: "📱", Speaker: "🔊", TV: "📺", CastAudio: "🔊",
     CastVideo: "📺", AVR: "📻", STB: "📺", AudioDongle: "🔌", GameConsole: "🎮", Automobile: "🚗" };
 
@@ -2775,7 +2988,7 @@
     unlockAudio();
     $("music").hidden = false;
     $("music-error").hidden = true;
-    loadLibrary();
+    loadLibrary(false);
   }
   function closeMusic() { $("music").hidden = true; }
 
@@ -2785,29 +2998,95 @@
     e.hidden = !msg;
   }
 
-  function loadLibrary() {
+  function selectedMusicDevice() {
+    if (!library) return null;
+    return library.devices.filter(function (d) { return d.id === musicDevice; })[0] || null;
+  }
+
+  function deviceRank(d) {
+    var name = String(d.name || "").toLowerCase();
+    return (d.active ? 0 : 100) +
+      (d.id === rememberedMusicDevice ? 0 : 20) +
+      (d.likelyGroup ? 0 : 10) +
+      (/kitchen/.test(name) ? 0 : 5);
+  }
+
+  function loadLibrary(force) {
     if (!library) renderMusic(); // "Loading…"
-    var p = demo ? Promise.resolve(demoLibrary()) : api("/spotify/library");
+    var p = demo ? Promise.resolve(demoLibrary()) : api("/spotify/library" + (force ? "?refresh=1" : ""));
     $("music-refresh").classList.add("spin");
     return p.then(function (data) {
       library = data;
+      library.devices = (library.devices || []).slice().sort(function (a, b) {
+        return deviceRank(a) - deviceRank(b) || String(a.name).localeCompare(String(b.name));
+      });
       var ids = library.devices.map(function (d) { return d.id; });
       if (ids.indexOf(musicDevice) < 0) {
+        var remembered = library.devices.filter(function (d) { return d.id === rememberedMusicDevice && !d.restricted; })[0];
         var active = library.devices.filter(function (d) { return d.active; })[0];
-        musicDevice = active ? active.id : null;
+        var kitchen = library.devices.filter(function (d) { return /kitchen/i.test(d.name) && !d.restricted; })[0];
+        musicDevice = remembered ? remembered.id : active ? active.id : kitchen ? kitchen.id : null;
       }
       renderMusic();
+      if (library.warnings && library.warnings.length) musicError(library.warnings.join(" "));
     }).catch(function (e) {
       musicError("Couldn't load your music: " + e.message +
         (/403|scope|Insufficient/i.test(e.message) ? " — re-run /spotify/connect to allow playlists." : ""));
     }).then(function () { $("music-refresh").classList.remove("spin"); });
   }
 
+  function musicMatches(item) {
+    if (!musicQuery) return true;
+    var hay = [item.name, item.artist, item.album, item.owner, item.kind].join(" ").toLowerCase();
+    return musicQuery.toLowerCase().split(/\s+/).every(function (word) { return hay.indexOf(word) >= 0; });
+  }
+
+  function syncMusicVolume(volume) {
+    var input = $("music-volume");
+    if (input && document.activeElement !== input) input.value = volume;
+    $("music-volume-value").textContent = volume + "%";
+    var device = selectedMusicDevice();
+    if (device) device.volumePercent = volume;
+  }
+
+  function renderMusicControls() {
+    var device = selectedMusicDevice();
+    var show = !!(spotify && spotify.active);
+    $("music-controls").hidden = !show;
+    if (!show) return;
+    $("music-shuffle").classList.toggle("on", !!spotify.shuffle);
+    $("music-repeat").classList.toggle("on", !!spotify.repeat && spotify.repeat !== "off");
+    $("music-repeat").textContent = spotify.repeat === "track" ? "↻ Repeat one" : "↻ Repeat";
+    var volume = device && device.volumePercent != null ? device.volumePercent : spotify.volumePercent;
+    var canVolume = !!(device ? device.supportsVolume : spotify.supportsVolume) && volume != null;
+    $("music-volume-wrap").hidden = !canVolume;
+    if (canVolume) syncMusicVolume(volume);
+  }
+
+  function renderMusicRow(boxId, labelId, items, emptyText) {
+    var box = $(boxId), label = $(labelId);
+    box.innerHTML = "";
+    var hide = items === undefined;
+    box.hidden = label.hidden = hide;
+    if (hide) return;
+    var visible = (items || []).filter(musicMatches);
+    box.style.display = visible.length ? "" : "block";
+    if (!visible.length) {
+      box.appendChild(el("div", "music-note", musicQuery ? "No matches." : emptyText));
+      return;
+    }
+    visible.forEach(function (item) { box.appendChild(musicTile(item)); });
+  }
+
   function renderMusic() {
     var devBox = $("music-devices"), plBox = $("music-playlists");
     devBox.innerHTML = "";
     plBox.innerHTML = "";
-    if (!library) { plBox.appendChild(el("div", "music-note", "Loading…")); return; }
+    if (!library) {
+      plBox.appendChild(el("div", "music-note", "Loading…"));
+      $("music-controls").hidden = true;
+      return;
+    }
 
     if (!library.devices.length) {
       devBox.appendChild(el("div", "music-note",
@@ -2817,42 +3096,96 @@
       var b = el("button", "music-dev" + (d.id === musicDevice ? " on" : "") + (musicBusy === d.id ? " busy" : ""));
       b.type = "button";
       b.disabled = d.restricted;
-      b.appendChild(el("span", "music-dev-icon", DEVICE_ICONS[d.type] || "🔈"));
+      b.appendChild(el("span", "music-dev-icon", d.likelyGroup ? "🔊🔊" : DEVICE_ICONS[d.type] || "🔈"));
       b.appendChild(el("span", null, d.name));
+      if (d.likelyGroup) b.appendChild(el("span", "music-dev-group", "Group"));
       if (d.active) b.appendChild(el("span", "music-dev-live", "playing"));
       b.addEventListener("click", function () { pickDevice(d); });
       devBox.appendChild(b);
     });
+    renderMusicControls();
 
-    // Recently played: hidden on an older Worker (no recents at all); a how-to note when
-    // the Spotify sign-in predates the recently-played permission (recents: null).
-    var recBox = $("music-recents");
-    recBox.innerHTML = "";
-    var hideRecents = library.recents === undefined;
-    recBox.hidden = $("music-recents-label").hidden = hideRecents;
-    recBox.style.display = hideRecents ? "" : library.recents && library.recents.length ? "" : "block"; // a note, not a row of tiles
     if (library.recents === null) {
-      recBox.appendChild(el("div", "music-note", "To see recents here, reconnect Spotify once: open your Worker's /spotify/connect page and update SPOTIFY_REFRESH_TOKEN."));
-    } else if (library.recents && !library.recents.length) {
-      recBox.appendChild(el("div", "music-note", "Nothing played lately."));
+      var recBox = $("music-recents");
+      recBox.innerHTML = "";
+      recBox.hidden = $("music-recents-label").hidden = false;
+      recBox.style.display = "block";
+      recBox.appendChild(el("div", "music-note",
+        "To see recents and Liked Songs here, reconnect Spotify once: open your Worker's /spotify/connect page and update SPOTIFY_REFRESH_TOKEN."));
+      $("music-songs").hidden = $("music-songs-label").hidden = true;
+    } else {
+      renderMusicRow("music-recents", "music-recents-label", library.recents, "Nothing played lately.");
+      renderMusicRow("music-songs", "music-songs-label", library.recentTracks, "No recent songs.");
     }
-    (library.recents || []).forEach(function (it) { recBox.appendChild(musicTile(it)); });
 
-    if (!library.playlists.length) plBox.appendChild(el("div", "music-note", "No playlists found on this Spotify account."));
-    library.playlists.forEach(function (pl) { plBox.appendChild(musicTile(pl)); });
+    var playlists = (library.playlists || []).slice().sort(function (a, b) {
+      var ap = musicPins.indexOf(a.uri), bp = musicPins.indexOf(b.uri);
+      if (ap >= 0 || bp >= 0) return (ap < 0 ? 999 : ap) - (bp < 0 ? 999 : bp);
+      return String(a.name).localeCompare(String(b.name));
+    });
+    var tiles = [];
+    if (library.likedSongs && library.likedSongs.available) tiles.push(library.likedSongs);
+    tiles = tiles.concat(playlists).filter(musicMatches);
+    if (!tiles.length) {
+      plBox.appendChild(el("div", "music-note", musicQuery ? "No playlist matches." : "No playlists found on this Spotify account."));
+    }
+    tiles.forEach(function (pl) { plBox.appendChild(musicTile(pl, true)); });
+    if (library.likedSongs && library.likedSongs.needsReconnect && !musicQuery) {
+      plBox.appendChild(el("div", "music-note",
+        "Liked Songs needs one Spotify reconnect: open your Worker's /spotify/connect page and update SPOTIFY_REFRESH_TOKEN."));
+    }
   }
 
-  // A cover tile for a playlist, album or artist; tap it to play on the chosen speaker.
-  function musicTile(pl) {
-    var b = el("button", "music-pl" + (musicBusy === pl.uri ? " busy" : ""));
+  function musicSubtitle(item) {
+    if (item.kind === "Song") return item.artist || item.album || "Song";
+    if (item.kind === "Album") return item.artist ? "Album · " + item.artist : "Album";
+    if (item.kind === "Liked Songs") return item.totalTracks != null ? item.totalTracks + " songs" : "Liked Songs";
+    if (item.kind === "Playlist") {
+      var bits = [];
+      if (musicPins.indexOf(item.uri) >= 0) bits.push("Pinned");
+      if (item.totalTracks != null) bits.push(item.totalTracks + " songs");
+      else if (item.owner) bits.push(item.owner);
+      return bits.join(" · ") || "Playlist";
+    }
+    return item.kind || "";
+  }
+
+  // A cover tile for a playlist, album, artist, song, or Liked Songs.
+  function musicTile(pl, pinnable) {
+    var playing = !!(spotify && spotify.active && (spotify.contextUri === pl.uri || spotify.uri === pl.uri));
+    var b = el("button", "music-pl" + (musicBusy === pl.uri ? " busy" : "") + (playing ? " playing" : ""));
     b.type = "button";
-    var cover = el("div", "music-cover" + (pl.kind === "Artist" ? " artist" : ""), pl.image ? null : pl.kind === "Artist" ? "🎤" : pl.kind === "Album" ? "💿" : "🎵");
+    var cover = el("div", "music-cover" + (pl.kind === "Artist" ? " artist" : ""),
+      pl.image ? null : pl.kind === "Artist" ? "🎤" : pl.kind === "Album" ? "💿" : pl.kind === "Liked Songs" ? "♥" : pl.kind === "Song" ? "🎵" : "🎵");
     if (pl.image) cover.style.backgroundImage = "url(\"" + pl.image + "\")";
     b.appendChild(cover);
+    if (playing) b.appendChild(el("span", "music-playing-badge", "Playing"));
+    if (pinnable && pl.kind === "Playlist") {
+      var pinned = musicPins.indexOf(pl.uri) >= 0;
+      var pin = el("span", "music-pin" + (pinned ? " on" : ""), "📌");
+      pin.setAttribute("role", "button");
+      pin.setAttribute("aria-label", pinned ? "Unpin playlist" : "Pin playlist");
+      pin.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        toggleMusicPin(pl.uri);
+      });
+      b.appendChild(pin);
+    }
     b.appendChild(el("div", "music-pl-name", pl.name));
-    if (pl.kind) b.appendChild(el("div", "music-kind", pl.kind));
+    var subtitle = musicSubtitle(pl);
+    if (subtitle) b.appendChild(el("div", "music-kind", subtitle));
     b.addEventListener("click", function () { playPlaylist(pl); });
     return b;
+  }
+
+  function toggleMusicPin(uri) {
+    var i = musicPins.indexOf(uri);
+    if (i >= 0) musicPins.splice(i, 1);
+    else musicPins.unshift(uri);
+    musicPins = musicPins.slice(0, 24);
+    try { localStorage.setItem("homehub.musicPins", JSON.stringify(musicPins)); } catch (e) {}
+    renderMusic();
   }
 
   function musicSend(body, busyKey) {
@@ -2879,6 +3212,8 @@
   function pickDevice(d) {
     if (musicBusy) return;
     musicDevice = d.id;
+    rememberedMusicDevice = d.id;
+    try { localStorage.setItem("homehub.musicDevice", d.id); } catch (e) {}
     musicError("");
     // Something's already playing somewhere else? Move it over.
     if (spotify && spotify.active && !d.active) musicSend({ deviceId: d.id }, d.id);
@@ -2894,36 +3229,77 @@
   }
 
   $("spotify-card").addEventListener("click", function (ev) {
-    if (!ev.target.closest(".sp-ctrl")) openMusic();
+    if (!ev.target.closest(".sp-ctrl") && !ev.target.closest(".sp-meta")) openMusic();
   });
   $("music-done").addEventListener("click", closeMusic);
   $("open-music").addEventListener("click", openMusic);
-  $("music-refresh").addEventListener("click", function () { loadLibrary(); });
+  $("music-refresh").addEventListener("click", function () { loadLibrary(true); });
+  $("music-search").addEventListener("input", function (ev) {
+    musicQuery = ev.target.value.trim();
+    renderMusic();
+  });
+  $("music-shuffle").addEventListener("click", function () {
+    if (!spotify) return;
+    var next = !spotify.shuffle;
+    sendSpotifyControl({ action: "shuffle", state: next, deviceId: musicDevice || spotify.deviceId || undefined }, function () {
+      spotify.shuffle = next;
+    });
+  });
+  $("music-repeat").addEventListener("click", function () {
+    if (!spotify) return;
+    var next = spotify.repeat === "off" ? "context" : spotify.repeat === "context" ? "track" : "off";
+    sendSpotifyControl({ action: "repeat", state: next, deviceId: musicDevice || spotify.deviceId || undefined }, function () {
+      spotify.repeat = next;
+    });
+  });
+  $("music-volume").addEventListener("input", function (ev) {
+    var volume = Number(ev.target.value);
+    $("music-volume-value").textContent = volume + "%";
+    clearTimeout(musicVolumeTimer);
+    musicVolumeTimer = setTimeout(function () {
+      sendSpotifyControl({ action: "volume", volumePercent: volume, deviceId: musicDevice || (spotify && spotify.deviceId) || undefined }, function () {
+        if (spotify) spotify.volumePercent = volume;
+        syncMusicVolume(volume);
+      });
+    }, 250);
+  });
 
   function demoLibrary() {
     var names = ["Saturday Morning", "Dinner Jazz", "Kids Dance Party", "Bears Game Day", "Chill Sunday", "Road Trip",
       "Focus", "90s Hits", "Christmas Classics", "Lullabies"];
     return {
-      playlists: names.map(function (n, i) { return { uri: "spotify:playlist:demo" + i, name: n, image: null }; }),
+      playlists: names.map(function (n, i) {
+        return { uri: "spotify:playlist:demo" + i, name: n, image: null, kind: "Playlist", totalTracks: 24 + i };
+      }),
+      likedSongs: { available: true, uri: "spotify:collection:tracks", name: "Liked Songs", image: null, kind: "Liked Songs", totalTracks: 428 },
       recents: [
-        { uri: "spotify:playlist:demo2", name: "Kids Dance Party", image: null, kind: "Playlist" },
-        { uri: "spotify:album:demoA", name: "A Charlie Brown Christmas", image: null, kind: "Album" },
+        { uri: "spotify:playlist:demo2", name: "Kids Dance Party", image: null, kind: "Playlist", totalTracks: 26 },
+        { uri: "spotify:album:demoA", name: "A Charlie Brown Christmas", image: null, kind: "Album", artist: "Vince Guaraldi Trio" },
         { uri: "spotify:artist:demoB", name: "The Beatles", image: null, kind: "Artist" },
-        { uri: "spotify:playlist:demo8", name: "Christmas Classics", image: null, kind: "Playlist" },
-        { uri: "spotify:album:demoC", name: "Encanto", image: null, kind: "Album" },
-        { uri: "spotify:playlist:demo4", name: "Chill Sunday", image: null, kind: "Playlist" },
+        { uri: "spotify:playlist:demo8", name: "Christmas Classics", image: null, kind: "Playlist", totalTracks: 32 },
+        { uri: "spotify:album:demoC", name: "Encanto", image: null, kind: "Album", artist: "Cast" },
+        { uri: "spotify:playlist:demo4", name: "Chill Sunday", image: null, kind: "Playlist", totalTracks: 28 },
+      ],
+      recentTracks: [
+        { uri: "spotify:track:demo1", name: "Sweet Home Chicago", artist: "The Blues Brothers", image: null, kind: "Song" },
+        { uri: "spotify:track:demo2", name: "Levels", artist: "Avicii", image: null, kind: "Song" },
+        { uri: "spotify:track:demo3", name: "Espresso", artist: "Sabrina Carpenter", image: null, kind: "Song" },
       ],
       devices: [
-        { id: "d1", name: "Kitchen Echo", type: "Speaker", active: true, restricted: false },
-        { id: "d2", name: "Living Room TV", type: "TV", active: false, restricted: false },
-        { id: "d3", name: "Ben's iPhone", type: "Smartphone", active: false, restricted: false },
+        { id: "d1", name: "Kitchen Echo", type: "Speaker", active: true, restricted: false, volumePercent: 45, supportsVolume: true },
+        { id: "d2", name: "Downstairs Group", type: "Speaker", active: false, restricted: false, volumePercent: 40, supportsVolume: true, likelyGroup: true },
+        { id: "d3", name: "Living Room TV", type: "TV", active: false, restricted: false, volumePercent: null, supportsVolume: false },
+        { id: "d4", name: "Ben's iPhone", type: "Smartphone", active: false, restricted: false, volumePercent: 70, supportsVolume: true },
       ],
+      warnings: [],
     };
   }
 
   function demoSpotify() {
     return { demo: true, active: true, playing: true, title: "Sweet Home Chicago", artist: "The Blues Brothers",
-      art: null, progressMs: 72000, durationMs: 330000 };
+      album: "The Blues Brothers", art: null, progressMs: 72000, durationMs: 330000,
+      device: "Kitchen Echo", deviceId: "d1", volumePercent: 45, supportsVolume: true,
+      shuffle: false, repeat: "off", contextUri: "spotify:playlist:demo2", uri: "spotify:track:demo1" };
   }
 
   // ------------------------------------------------------------- settings modal
@@ -2932,6 +3308,27 @@
     var f = $("settings-form");
     for (var k in DEFAULTS) if (f.elements[k]) f.elements[k].value = settings[k];
     $("settings").hidden = false;
+    var version = $("worker-version");
+    if (demo || !settings.workerUrl) {
+      version.textContent = "Hub " + (window.HUB_VERSION || "unknown") + " · demo data";
+      return;
+    }
+    version.textContent = "Hub " + (window.HUB_VERSION || "unknown") + " · checking Worker…";
+    api("/health").then(function (health) {
+      var configured = health.configured || {};
+      var bits = [];
+      if (configured.spotify) bits.push("Spotify");
+      if (configured.nest) bits.push("Nest");
+      if (configured.todoist) bits.push("Todoist");
+      if (configured.calendars) bits.push(configured.calendars + " calendar" + (configured.calendars === 1 ? "" : "s"));
+      version.textContent = "Hub " + (window.HUB_VERSION || "unknown") + " · Worker " + (health.version || "unknown") +
+        (bits.length ? " · " + bits.join(", ") : "");
+      if (health.tokenRotationPending && (health.tokenRotationPending.spotify || health.tokenRotationPending.nest)) {
+        version.textContent += " · reconnect Spotify/Nest soon to refresh its token";
+      }
+    }).catch(function () {
+      version.textContent = "Hub " + (window.HUB_VERSION || "unknown") + " · Worker version unavailable (older Worker?)";
+    });
   }
   $("open-settings").addEventListener("click", openSettings);
   $("settings-cancel").addEventListener("click", function () { $("settings").hidden = true; });
@@ -3034,6 +3431,26 @@
 
   // ------------------------------------------------------------- boot + refresh loop
 
+  // Paint last-known-good data immediately, then refreshAll replaces it. This
+  // keeps the kitchen display useful through a reload or a short outage.
+  function restoreSnapshots() {
+    if (demo) return;
+    var family = readSnapshot("family", 30 * 24 * 60 * 60 * 1000);
+    if (family) applyFamily(family);
+    var weather = readSnapshot("weather", 6 * 60 * 60 * 1000);
+    if (weather) applyWeather(weather);
+    var calendar = readSnapshot("calendar", 24 * 60 * 60 * 1000);
+    if (calendar) applyCalendar(calendar);
+    var listsData = readSnapshot("lists", 24 * 60 * 60 * 1000);
+    if (listsData) applyLists(listsData);
+    var nest = readSnapshot("nest", 6 * 60 * 60 * 1000);
+    if (nest) applyNest(nest);
+    var sportsData = readSnapshot("sports", 12 * 60 * 60 * 1000);
+    if (sportsData) applySports(sportsData);
+    var countdowns = readSnapshot("countdowns", 7 * 24 * 60 * 60 * 1000);
+    if (countdowns) applyTagged(countdowns);
+  }
+
   function refreshAll() {
     return Promise.all([loadWeather(), loadCalendar(), loadLists(), loadNest(), loadFamily(), loadSpotify(), loadSports(), loadTagged()]).then(function () {
       lastSync = new Date();
@@ -3041,6 +3458,7 @@
     });
   }
 
+  restoreSnapshots();
   renderStatus();
   tickClock();
   refreshAll();
