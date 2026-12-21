@@ -102,6 +102,65 @@
     });
   }
 
+  // ------------------------------------------------------------- snapshots + render guards
+  // Last-known-good data for reloads and brief Wi-Fi/API outages. Snapshots are
+  // tied to this Worker's URL (and weather location/calendar length where those
+  // matter), so changing setup does not resurrect another household's data.
+  var SNAPSHOT_KEY = "homehub.snapshots.v1";
+  var snapshotAt = {}; // source -> epoch ms of the data currently on screen
+  var snapshots = {};
+  try { snapshots = JSON.parse(localStorage.getItem(SNAPSHOT_KEY) || "{}") || {}; } catch (e) { snapshots = {}; }
+
+  function snapshotScope(name) {
+    var scope = settings.workerUrl.replace(/\/+$/, "");
+    if (name === "weather") scope += "|" + settings.lat + "," + settings.lon;
+    if (name === "calendar") scope += "|" + calendarDays();
+    return scope;
+  }
+
+  function saveSnapshot(name, data) {
+    if (demo || !data) return;
+    try {
+      var copy = JSON.parse(JSON.stringify(data));
+      // Event notes can be long and are the most private part of a calendar;
+      // the wall only needs titles/times/locations to stay useful offline.
+      if (name === "calendar" && copy.events) {
+        copy.events.forEach(function (e) { e.description = null; });
+      }
+      var encoded = JSON.stringify(copy);
+      if (encoded.length > 250000) return;
+      snapshots[name] = { at: Date.now(), scope: snapshotScope(name), data: copy };
+      snapshotAt[name] = snapshots[name].at;
+      localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snapshots));
+    } catch (e) {}
+  }
+
+  function readSnapshot(name, maxAgeMs) {
+    if (demo) return null;
+    var snap = snapshots[name];
+    if (!snap || snap.scope !== snapshotScope(name) || !snap.at) return null;
+    if (Date.now() - snap.at > maxAgeMs) return null;
+    snapshotAt[name] = snap.at;
+    try { return JSON.parse(JSON.stringify(snap.data)); } catch (e) { return null; }
+  }
+
+  function staleNote(name) {
+    return snapshotAt[name] ? " · showing " + fmtTime(new Date(snapshotAt[name])) + " data" : "";
+  }
+
+  // Cheap unchanged-render guard. Callers include the time/skin inputs that can
+  // change what is drawn, so this skips DOM rebuilding only when the visible
+  // result would be identical.
+  var renderSignatures = {};
+  function unchangedRender(name, value) {
+    var sig;
+    try { sig = JSON.stringify(value); } catch (e) { return false; }
+    if (renderSignatures[name] === sig) return true;
+    renderSignatures[name] = sig;
+    return false;
+  }
+  function forgetRender(name) { delete renderSignatures[name]; }
+
   // ------------------------------------------------------------- status line
 
   var problems = {};
@@ -114,10 +173,13 @@
   function renderStatus() {
     var keys = Object.keys(problems);
     var t = $("status-text");
-    t.className = keys.length ? "warn" : "";
-    if (keys.length) t.textContent = "Trouble with " + keys.map(function (k) { return k + " (" + problems[k] + ")"; }).join(", ");
-    else if (demo) t.textContent = "Demo data — tap ⚙︎ to connect your calendar and Todoist";
-    else t.textContent = lastSync ? "Updated " + fmtTime(lastSync) : "Loading…";
+    var cls = keys.length ? "warn" : "";
+    var text = keys.length
+      ? "Trouble with " + keys.map(function (k) { return k + " (" + problems[k] + ")"; }).join(", ")
+      : demo ? "Demo data — tap ⚙︎ to connect your calendar and Todoist"
+      : lastSync ? "Updated " + fmtTime(lastSync) : "Loading…";
+    if (t.className !== cls) t.className = cls;
+    if (t.textContent !== text) t.textContent = text;
   }
 
   // ------------------------------------------------------------- clock + night mode
@@ -1004,13 +1066,19 @@
   // ------------------------------------------------------------- family
   // The Worker's /family also carries the Kids list's one-tap buttons.
 
+  function applyFamily(data) {
+    kidsQuickAdd = data.kidsQuickAdd || [];
+    if (!$("picker").hidden && pickerList === "chores") renderChips();
+  }
+
   function loadFamily() {
     if (demo) {
       kidsQuickAdd = ["Kid One school clothes", "Kid Two school clothes", "More pull-ups"];
       return Promise.resolve();
     }
     return api("/family").then(function (data) {
-      kidsQuickAdd = data.kidsQuickAdd || [];
+      saveSnapshot("family", data);
+      applyFamily(data);
     }).catch(function () {});
   }
 
@@ -1101,6 +1169,79 @@
     return w;
   }
 
+  function applyWeather(d) {
+    var c = d.current, day = d.daily;
+    // Re-label clear/cloudy codes by cloud-cover % (see skyCode) everywhere they're shown.
+    c.weather_code = skyCode(c.weather_code, c.cloud_cover);
+    if (d.hourly && d.hourly.weather_code && d.hourly.cloud_cover) {
+      d.hourly.weather_code = d.hourly.weather_code.map(function (code, j) { return skyCode(code, d.hourly.cloud_cover[j]); });
+    }
+    dailyWx = day;
+    hourlyWx = d.hourly;
+    currentWx = { code: c.weather_code, isDay: !!c.is_day, tempF: c.temperature_2m };
+    updateBackdrop();
+    storePrecip(d);
+    if (day.sunrise && day.sunset) {
+      sun = { rise: parseWall(day.sunrise[0]), set: parseWall(day.sunset[0]) };
+      updateBackdrop();
+    }
+    if (unchangedRender("weather", [
+      ymd(new Date()), new Date().getHours(), settings.placeName,
+      c.temperature_2m, c.apparent_temperature, c.weather_code, c.is_day, c.wind_speed_10m,
+      day, d.hourly && d.hourly.weather_code, d.hourly && d.hourly.cloud_cover,
+    ])) {
+      renderWearCard();
+      if (!$("hourly").hidden) renderHourly();
+      return;
+    }
+    var now = wmo(c.weather_code, c.is_day);
+    var box = $("weather");
+    box.innerHTML = "";
+
+    // 5-day strip: today + the next four days.
+    var strip = el("div", "wx-strip");
+    for (var i = 0; i < Math.min(5, day.time ? day.time.length : 0); i++) {
+      var dd = parseWall(day.time[i]);
+      var cell = el("div", "fc-day" + (i === 0 ? " today" : ""));
+      cell.appendChild(el("div", "fc-name", i === 0 ? "Today" : DAY_NAMES[dd.getDay()].slice(0, 3)));
+      var ic = el("div", "fc-icon");
+      var dc = daytimeCode(i);
+      ic.innerHTML = wxSvg(dc);
+      ic.title = wmo(dc, 1)[1];
+      cell.appendChild(ic);
+      var temps = el("div", "fc-temp");
+      temps.appendChild(el("b", null, Math.round(day.temperature_2m_max[i]) + "°"));
+      temps.appendChild(document.createTextNode(" " + Math.round(day.temperature_2m_min[i]) + "°"));
+      cell.appendChild(temps);
+      var pop = day.precipitation_probability_max[i];
+      cell.appendChild(el("div", "fc-pop", pop >= 20 ? "💧" + pop + "%" : "\u00a0"));
+      strip.appendChild(cell);
+    }
+
+    // Left: big icon + temperature with the details underneath. Right: the 5-day strip.
+    var nowBox = el("div", "wx-now");
+    nowBox.appendChild(el("span", "wx-icon", now[0]));
+    nowBox.appendChild(el("span", "wx-temp", Math.round(c.temperature_2m) + "°"));
+
+    var detail = el("div", "wx-detail");
+    detail.appendChild(el("b", null, now[1]));
+    detail.appendChild(document.createTextNode(" · feels " + Math.round(c.apparent_temperature) + "°"));
+    var line2 = "Wind " + Math.round(c.wind_speed_10m) + " mph";
+    if (sun) {
+      var t = new Date();
+      line2 += " · " + (t < sun.rise ? "Sunrise " + fmtTime(sun.rise) : t < sun.set ? "Sunset " + fmtTime(sun.set) : settings.placeName);
+    }
+    detail.appendChild(el("div", null, line2));
+
+    var left = el("div", "wx-left");
+    left.appendChild(nowBox);
+    left.appendChild(detail);
+    box.appendChild(left);
+    box.appendChild(strip);
+    renderWearCard();
+    if (!$("hourly").hidden) renderHourly();
+  }
+
   function loadWeather() {
     var url = "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(settings.lat) +
       "&longitude=" + encodeURIComponent(settings.lon) +
@@ -1111,70 +1252,11 @@
     return fetch(url, { cache: "no-store" })
       .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(function (d) {
-        var c = d.current, day = d.daily;
-        // Re-label clear/cloudy codes by cloud-cover % (see skyCode) everywhere they're shown.
-        c.weather_code = skyCode(c.weather_code, c.cloud_cover);
-        if (d.hourly && d.hourly.weather_code && d.hourly.cloud_cover) {
-          d.hourly.weather_code = d.hourly.weather_code.map(function (code, j) { return skyCode(code, d.hourly.cloud_cover[j]); });
-        }
-        dailyWx = day;
-        hourlyWx = d.hourly;
-        currentWx = { code: c.weather_code, isDay: !!c.is_day, tempF: c.temperature_2m };
-        updateBackdrop();
-        storePrecip(d);
-        if (day.sunrise && day.sunset) {
-          sun = { rise: parseWall(day.sunrise[0]), set: parseWall(day.sunset[0]) };
-          updateBackdrop();
-        }
-        var now = wmo(c.weather_code, c.is_day);
-        var box = $("weather");
-        box.innerHTML = "";
-
-        // 5-day strip: today + the next four days.
-        var strip = el("div", "wx-strip");
-        for (var i = 0; i < Math.min(5, day.time ? day.time.length : 0); i++) {
-          var dd = parseWall(day.time[i]);
-          var cell = el("div", "fc-day" + (i === 0 ? " today" : ""));
-          cell.appendChild(el("div", "fc-name", i === 0 ? "Today" : DAY_NAMES[dd.getDay()].slice(0, 3)));
-          var ic = el("div", "fc-icon");
-          var dc = daytimeCode(i);
-          ic.innerHTML = wxSvg(dc);
-          ic.title = wmo(dc, 1)[1];
-          cell.appendChild(ic);
-          var temps = el("div", "fc-temp");
-          temps.appendChild(el("b", null, Math.round(day.temperature_2m_max[i]) + "°"));
-          temps.appendChild(document.createTextNode(" " + Math.round(day.temperature_2m_min[i]) + "°"));
-          cell.appendChild(temps);
-          var pop = day.precipitation_probability_max[i];
-          cell.appendChild(el("div", "fc-pop", pop >= 20 ? "💧" + pop + "%" : "\u00a0"));
-          strip.appendChild(cell);
-        }
-
-        // Left: big icon + temperature with the details underneath. Right: the 5-day strip.
-        var nowBox = el("div", "wx-now");
-        nowBox.appendChild(el("span", "wx-icon", now[0]));
-        nowBox.appendChild(el("span", "wx-temp", Math.round(c.temperature_2m) + "°"));
-
-        var detail = el("div", "wx-detail");
-        detail.appendChild(el("b", null, now[1]));
-        detail.appendChild(document.createTextNode(" · feels " + Math.round(c.apparent_temperature) + "°"));
-        var line2 = "Wind " + Math.round(c.wind_speed_10m) + " mph";
-        if (sun) {
-          var t = new Date();
-          line2 += " · " + (t < sun.rise ? "Sunrise " + fmtTime(sun.rise) : t < sun.set ? "Sunset " + fmtTime(sun.set) : settings.placeName);
-        }
-        detail.appendChild(el("div", null, line2));
-
-        var left = el("div", "wx-left");
-        left.appendChild(nowBox);
-        left.appendChild(detail);
-        box.appendChild(left);
-        box.appendChild(strip);
-        renderWearCard();
-        if (!$("hourly").hidden) renderHourly();
+        saveSnapshot("weather", d);
+        applyWeather(d);
         setProblem("weather", null);
       })
-      .catch(function (e) { setProblem("weather", e.message); });
+      .catch(function (e) { setProblem("weather", e.message + staleNote("weather")); });
   }
 
   // ------------------------------------------------------------- what to wear
@@ -1273,7 +1355,8 @@
     var wear = outfit(new Date());
     $("wear-card").hidden = !wear;
     layoutColumns();
-    if (!wear) return;
+    if (!wear) { forgetRender("wear"); return; }
+    if (unchangedRender("wear", [skinOn, wear])) return;
     $("wear-title").textContent = "What to wear " + wear.when.toLowerCase();
     var box = $("wear-items");
     box.innerHTML = "";
@@ -1466,17 +1549,22 @@
   var sports = null;
   var DAY_MS = 864e5;
 
+  function applySports(data) {
+    sports = data.teams || [];
+    layoutColumns();
+    tickClock(); // a Bears game day switches the look right away
+    if (!$("scores-modal").hidden) renderScores();
+  }
+
   function loadSports() {
     var p = demo ? Promise.resolve(demoSports()) : api("/sports");
     return p.then(function (data) {
-      sports = data.teams || [];
-      layoutColumns();
-      tickClock(); // a Bears game day switches the look right away
-      if (!$("scores-modal").hidden) renderScores();
+      saveSnapshot("sports", data);
+      applySports(data);
       setProblem("scores", null);
     }).catch(function (e) {
       if (/HTTP 404/.test(e.message)) { sports = null; layoutColumns(); return; } // older Worker
-      setProblem("scores", e.message);
+      setProblem("scores", e.message + staleNote("sports"));
     });
   }
 
@@ -1519,10 +1607,12 @@
 
   // Compact two-column grid under the calendar (today/tomorrow's games only). Returns false
   // when nobody's playing, which hides the card.
+  var scoreCardShown = false;
   function renderScoreCard() {
     var box = $("scores-mini");
+    if (unchangedRender("scores-mini", [ymd(new Date()), sports])) return scoreCardShown;
     box.innerHTML = "";
-    if (!sports) return false;
+    if (!sports) { scoreCardShown = false; return false; }
     var now = new Date();
     // Only teams with a game yesterday, today or tomorrow.
     var today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -1559,11 +1649,13 @@
       tile.appendChild(main);
       box.appendChild(tile);
     });
-    return shown.length > 0;
+    scoreCardShown = shown.length > 0;
+    return scoreCardShown;
   }
   $("scores-card").addEventListener("click", function () { openScores(); });
 
   function renderScores() {
+    if (unchangedRender("scores-list", [ymd(new Date()), sports])) return;
     var box = $("scores-list");
     box.innerHTML = "";
     if (!sports) { box.appendChild(el("div", "music-note", "Loading scores…")); return; }
@@ -1634,22 +1726,32 @@
 
   var events = [];
 
+  function applyCalendar(data) {
+    events = (data.events || []).map(function (e) {
+      return {
+        title: e.title, location: e.location, allDay: e.allDay, color: e.color, calendar: e.calendar,
+        description: e.description || null,
+        start: parseWall(e.start), end: parseWall(e.end || e.start),
+      };
+    });
+    renderAgenda();
+    if (!$("day-modal").hidden) renderDay();
+    tickClock(); // refresh the night screen's "Next:" line
+  }
+
   function loadCalendar() {
-    var days = Math.max(1, Math.min(14, +settings.days || 5));
+    var days = calendarDays();
     var p = demo ? Promise.resolve(demoCalendar()) : api("/calendar?days=" + days);
     return p.then(function (data) {
-      events = data.events.map(function (e) {
-        return {
-          title: e.title, location: e.location, allDay: e.allDay, color: e.color, calendar: e.calendar,
-          description: e.description || null,
-          start: parseWall(e.start), end: parseWall(e.end || e.start),
-        };
-      });
-      renderAgenda();
-      if (!$("day-modal").hidden) renderDay();
-      tickClock(); // refresh the night screen's "Next:" line
-      setProblem("calendar", data.errors && data.errors.length ? data.errors.join("; ") : null);
-    }).catch(function (e) { setProblem("calendar", e.message); });
+      // A response with some feed errors still has useful events; an all-feeds
+      // failure should not overwrite the last good snapshot.
+      if (!data.errors || !data.errors.length || (data.events && data.events.length)) {
+        saveSnapshot("calendar", data);
+      }
+      applyCalendar(data);
+      setProblem("calendar", data.errors && data.errors.length
+        ? data.errors.join("; ") + staleNote("calendar") : null);
+    }).catch(function (e) { setProblem("calendar", e.message + staleNote("calendar")); });
   }
 
   // ---- day pop-up: tap a day in any calendar style for a big view with every detail
@@ -1911,22 +2013,33 @@
 
   function renderAgenda() {
     var style = settings.calendarStyle || "list";
+    var now = new Date();
+    var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var days = calendarDays();
+    // Most minutes change nothing visible. Only include the minute when a
+    // countdown/now line/past-or-now state can actually move.
+    var minuteSensitive = style === "timeline" || style === "focus" || events.some(function (e) {
+      return !e.allDay && (
+        (e.start <= now && e.end > now) ||
+        (e.start > now && e.start - now <= 60 * 60 * 1000) ||
+        Math.abs(e.start - now) < 2 * 60 * 1000 ||
+        Math.abs(e.end - now) < 2 * 60 * 1000
+      );
+    });
+    if (unchangedRender("agenda", [
+      style, days, ymd(today), minuteSensitive ? Math.floor(now.getTime() / 60000) : "", events,
+    ])) return;
     $("agenda").className = "agenda-list cal-" + style;
     if (style !== "list") {
       var bx = $("agenda");
       bx.innerHTML = "";
-      var n = new Date(), t = new Date(n.getFullYear(), n.getMonth(), n.getDate());
-      var nd = Math.max(1, Math.min(14, +settings.days || 5));
-      if (style === "week") renderWeek(bx, n, t, nd);
-      else if (style === "timeline") renderTimeline(bx, n, t, nd);
-      else renderFocus(bx, n, t, nd);
+      if (style === "week") renderWeek(bx, now, today, days);
+      else if (style === "timeline") renderTimeline(bx, now, today, days);
+      else renderFocus(bx, now, today, days);
       return;
     }
     var box = $("agenda");
     box.innerHTML = "";
-    var now = new Date();
-    var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    var days = Math.max(1, Math.min(14, +settings.days || 5));
 
     for (var i = 0; i < days; i++) {
       var day = addDays(today, i);
@@ -1969,6 +2082,7 @@
   // Night screen forecast: a drawn icon (emoji drew as blank boxes on the wall iPad)
   // followed by "Tomorrow: Clear · 66° / 41° · 10% precip".
   function renderNightForecast(box, now) {
+    if (unchangedRender("night-forecast", [ymd(now), now.getHours() < 12, dailyWx])) return;
     box.innerHTML = "";
     if (!dailyWx || !dailyWx.time) return;
     var target = now.getHours() < 12 ? now : addDays(now, 1);
@@ -2004,17 +2118,24 @@
   var CAL_SECONDS = 60, COUNTDOWN_SECONDS = 60;
   var showingCountdown = false, flipping = false;
 
+  function applyTagged(data) {
+    tagged = [];
+    (data.events || []).forEach(function (e) {
+      var m = LEAD_EMOJI.exec((e.title || "").trim());
+      if (!m) return;
+      var label = e.title.trim().slice(m[0].length).replace(/⏳️?|\bcountdown\b\s*:?/ig, "").trim();
+      tagged.push({ icon: m[1], label: label || e.title, allDay: e.allDay, start: parseWall(e.start), end: parseWall(e.end || e.start) });
+    });
+    if (showingCountdown) renderCountdown();
+  }
+
   function loadTagged() {
     var p = demo ? Promise.resolve(demoTagged()) : api("/countdowns");
     return p.then(function (data) {
-      tagged = [];
-      (data.events || []).forEach(function (e) {
-        var m = LEAD_EMOJI.exec((e.title || "").trim());
-        if (!m) return;
-        var label = e.title.trim().slice(m[0].length).replace(/⏳️?|\bcountdown\b\s*:?/ig, "").trim();
-        tagged.push({ icon: m[1], label: label || e.title, allDay: e.allDay, start: parseWall(e.start), end: parseWall(e.end || e.start) });
-      });
-      if (showingCountdown) renderCountdown();
+      if (!data.errors || !data.errors.length || (data.events && data.events.length)) {
+        saveSnapshot("countdowns", data);
+      }
+      applyTagged(data);
     }).catch(function () {}); // an older Worker without /countdowns: the card just never flips
   }
 
@@ -2026,9 +2147,10 @@
 
   function renderCountdown() {
     var now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var list = nextTagged(now);
+    if (unchangedRender("countdown", [ymd(today), list])) return;
     var box = $("countdown-list");
     box.innerHTML = "";
-    var list = nextTagged(now);
     box.className = "countdown-list" + (list.length === 1 ? " one" : "");
     list.forEach(function (e) {
       var d = new Date(e.start.getFullYear(), e.start.getMonth(), e.start.getDate());
@@ -2090,23 +2212,28 @@
 
   var lists = { chores: [], grocery: [] };
 
+  function applyLists(data) {
+    lists.chores = data.chores || [];
+    lists.grocery = data.grocery || [];
+    learnGroceries(lists.grocery);
+    if (!$("picker").hidden) renderChips();
+    renderList("chores");
+    renderList("grocery");
+  }
+
   var demoLoaded = false;
   function loadLists() {
     if (demo && demoLoaded) return Promise.resolve(); // keep demo taps from resetting
     demoLoaded = demo;
     var p = demo ? Promise.resolve(demoLists()) : api("/todoist/lists");
     return p.then(function (data) {
-      lists.chores = data.chores || [];
-      lists.grocery = data.grocery || [];
-      learnGroceries(lists.grocery);
-      if (!$("picker").hidden) renderChips();
-      renderList("chores");
-      renderList("grocery");
+      saveSnapshot("lists", data);
+      applyLists(data);
       var missing = [];
       if (data.chores === null) missing.push("Chores");
       if (data.grocery === null) missing.push("Groceries");
       setProblem("todoist", missing.length ? "no project named " + missing.join(" / ") : null);
-    }).catch(function (e) { setProblem("todoist", e.message); });
+    }).catch(function (e) { setProblem("todoist", e.message + staleNote("lists")); });
   }
 
   function visibleChores() {
@@ -2122,7 +2249,11 @@
     var items = name === "chores" ? visibleChores() : lists.grocery;
     $(name + "-count").textContent = items.length;
     $("pill-" + name).classList.toggle("has-items", items.length > 0);
-    if ($("picker").hidden || pickerList !== name) return;
+    if ($("picker").hidden || pickerList !== name) {
+      forgetRender("list-" + name);
+      return;
+    }
+    if (unchangedRender("list-" + name, [ymd(new Date()), items])) return;
     var ul = $("picker-tasks");
     ul.innerHTML = "";
     if (!items.length) {
@@ -2160,6 +2291,7 @@
       setTimeout(function () {
         if (demo || !task.recurring) {
           lists[name] = lists[name].filter(function (t) { return t !== task; });
+          saveSnapshot("lists", lists);
           renderList(name);
           if (name === "chores" && !visibleChores().length) celebrate();
         } else {
@@ -2252,8 +2384,13 @@
 
   function renderChips() {
     var list = pickerList, box = $("picker-chips");
-    box.innerHTML = "";
     var choices = PICKERS[list].choices();
+    if (unchangedRender("chips", [
+      list, choices,
+      choices.map(function (name) { return onList(list, name); }),
+      pendingAdds,
+    ])) return;
+    box.innerHTML = "";
     if (!choices.length) box.appendChild(el("div", "empty", "No quick-add buttons yet — see KIDS_QUICK_ADD in the README."));
     choices.forEach(function (name) {
       var on = onList(list, name), busy = pendingAdds[list + ":" + norm(name)];
@@ -2278,6 +2415,7 @@
       : api("/todoist/add", { method: "POST", body: { list: list, content: content } });
     p.then(function (task) {
       lists[list].push(task);
+      saveSnapshot("lists", lists);
       if (list === "grocery") learnGroceries([task]);
       renderList(list);
     }).catch(function (e) {
@@ -2315,17 +2453,22 @@
   function cToF(c) { return Math.round(c * 9 / 5 + 32); }
   function fToC(f) { return Math.round((f - 32) * 5 / 9 * 100) / 100; }
 
+  function applyNest(data) {
+    thermostats = data.thermostats || [];
+    renderNest();
+  }
+
   function loadNest() {
     if (demo && !demoThermostatList) demoThermostatList = demoThermostats(); // keep demo taps
     var p = demo ? Promise.resolve({ thermostats: demoThermostatList }) : api("/nest");
     return p.then(function (data) {
-      thermostats = data.thermostats || [];
-      renderNest();
+      saveSnapshot("nest", data);
+      applyNest(data);
       setProblem("thermostat", null);
     }).catch(function (e) {
       // An older Worker without Nest support answers 404: just hide the card.
       if (/HTTP 404/.test(e.message)) { thermostats = []; renderNest(); return; }
-      setProblem("thermostat", e.message);
+      setProblem("thermostat", e.message + staleNote("nest"));
     });
   }
 
@@ -2343,7 +2486,12 @@
     var show = thermostats.length > 0;
     card.hidden = !show;
     layoutColumns();
-    if (!show) return;
+    if (!show) { forgetRender("nest"); return; }
+    var pending = {};
+    Object.keys(pendingSet).forEach(function (id) {
+      pending[id] = { heatF: pendingSet[id].heatF, coolF: pendingSet[id].coolF };
+    });
+    if (unchangedRender("nest", [thermostats, pending, pendingMode, nestModalId])) return;
     $("nest-title").textContent = thermostats.length > 1 ? "Thermostats" : "Thermostat";
 
     var box = $("nest");
@@ -2437,11 +2585,15 @@
     }) : api("/nest/set", { method: "POST", body: body });
     send.then(function () {
       if (pendingSet[t.id] === p) delete pendingSet[t.id];
-      if (demo) renderNest(); else setTimeout(loadNest, 3000);
+      if (body.heatC != null) t.heatC = body.heatC;
+      if (body.coolC != null) t.coolC = body.coolC;
+      saveSnapshot("nest", { thermostats: thermostats });
+      renderNest();
+      if (!demo) setTimeout(loadNest, 3000);
     }).catch(function (e) {
       if (pendingSet[t.id] === p) delete pendingSet[t.id];
       renderNest();
-      setProblem("thermostat", e.message);
+      setProblem("thermostat", e.message + staleNote("nest"));
     });
   }
 
@@ -2537,12 +2689,13 @@
       }
       t.hvac = "OFF";
       delete pendingMode[t.id];
+      saveSnapshot("nest", { thermostats: thermostats });
       renderNest();
       if (!demo) setTimeout(loadNest, 3000);
     }).catch(function (e) {
       delete pendingMode[t.id];
       renderNest();
-      setProblem("thermostat", e.message);
+      setProblem("thermostat", e.message + staleNote("nest"));
     });
   }
 
@@ -2723,7 +2876,13 @@
     var show = !!(spotify && spotify.active);
     $("spotify-card").hidden = !show;
     $("open-music").hidden = !spotify || show;
-    if (!show) return;
+    if (!show) { forgetRender("spotify"); return; }
+    if (unchangedRender("spotify", [
+      spotify.title, spotify.artist, spotify.album, spotify.art, spotify.playing, spotify.device,
+    ])) {
+      renderSpotifyProgress();
+      return;
+    }
     $("sp-title").textContent = spotify.title || "";
     $("sp-artist").textContent = spotify.artist || "";
     $("sp-art").style.backgroundImage = spotify.art ? "url(\"" + spotify.art + "\")" : "";
@@ -3034,6 +3193,26 @@
 
   // ------------------------------------------------------------- boot + refresh loop
 
+  // Paint last-known-good data immediately, then refreshAll replaces it. This
+  // keeps the kitchen display useful through a reload or a short outage.
+  function restoreSnapshots() {
+    if (demo) return;
+    var family = readSnapshot("family", 30 * 24 * 60 * 60 * 1000);
+    if (family) applyFamily(family);
+    var weather = readSnapshot("weather", 6 * 60 * 60 * 1000);
+    if (weather) applyWeather(weather);
+    var calendar = readSnapshot("calendar", 24 * 60 * 60 * 1000);
+    if (calendar) applyCalendar(calendar);
+    var listsData = readSnapshot("lists", 24 * 60 * 60 * 1000);
+    if (listsData) applyLists(listsData);
+    var nest = readSnapshot("nest", 6 * 60 * 60 * 1000);
+    if (nest) applyNest(nest);
+    var sportsData = readSnapshot("sports", 12 * 60 * 60 * 1000);
+    if (sportsData) applySports(sportsData);
+    var countdowns = readSnapshot("countdowns", 7 * 24 * 60 * 60 * 1000);
+    if (countdowns) applyTagged(countdowns);
+  }
+
   function refreshAll() {
     return Promise.all([loadWeather(), loadCalendar(), loadLists(), loadNest(), loadFamily(), loadSpotify(), loadSports(), loadTagged()]).then(function () {
       lastSync = new Date();
@@ -3041,6 +3220,7 @@
     });
   }
 
+  restoreSnapshots();
   renderStatus();
   tickClock();
   refreshAll();

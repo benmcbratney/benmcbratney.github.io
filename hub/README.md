@@ -316,7 +316,13 @@ doesn't have `/countdowns` yet, the holidays still show.
 ## How it behaves
 
 - Refreshes chores/groceries every minute, thermostats every 2 min, calendar every 5 min, weather every 15 min,
-  Spotify every 10 s while playing (30 s otherwise).
+  Spotify every 10 s while playing (30 s otherwise). The Worker briefly caches parsed calendar/countdown
+  responses, Todoist project IDs and Spotify now-playing so the iPad and TVs do not repeat the same upstream
+  work; brief upstream failures serve the last good Worker response where available.
+- The wall iPad keeps last-known-good snapshots of weather, calendar, lists, thermostats, scores, countdowns
+  and Kids quick-adds in local storage. After a reload or brief outage it paints those immediately (calendar
+  notes are not stored), then replaces them as fresh data arrives. Cards whose visible content has not changed
+  are not rebuilt, which keeps the rotating skins smooth on the old iPad.
 - Header shows current conditions plus a 5-day forecast strip (rain chance shown when it's 20% or more).
 - Calendar: tap any day (in any Calendar style) for a big pop-up of that day: each event's full time range,
   location, which calendar it's on, and its notes (from the event description, with HTML and Meet links stripped).

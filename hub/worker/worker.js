@@ -86,11 +86,22 @@ export default {
     try {
       if (url.pathname === "/calendar" && request.method === "GET") {
         const days = clamp(parseInt(url.searchParams.get("days") || "7", 10), 1, 31);
-        const list = url.searchParams.get("for") === "tv" ? tvCalendarList(env) : null;
-        return json(await calendar(env, days, null, list));
+        const forTv = url.searchParams.get("for") === "tv";
+        const list = forTv ? tvCalendarList(env) : null;
+        const key = `calendar:${forTv ? "tv" : "family"}:${days}:${localDateKey(env)}`;
+        return json(await cachedJson(key, 2 * 60e3, () => calendar(env, days, null, list), {
+          staleMs: 30 * 60e3,
+          // If every feed failed, keep serving the last good calendar instead of
+          // replacing it with an empty one for the next cache window.
+          reject: (value) => value.errors && value.errors.length && !value.events.length,
+        }));
       }
       if (url.pathname === "/countdowns" && request.method === "GET") {
-        return json(await countdowns(env));
+        const key = `countdowns:${localDateKey(env)}`;
+        return json(await cachedJson(key, 5 * 60e3, () => countdowns(env), {
+          staleMs: 60 * 60e3,
+          reject: (value) => value.errors && value.errors.length && !value.events.length,
+        }));
       }
       if (url.pathname === "/todoist/lists" && request.method === "GET") {
         return json(await todoistLists(env));
@@ -126,7 +137,7 @@ export default {
         return json({ family: family(env), kidsQuickAdd: kidsQuickAdd(env) });
       }
       if (url.pathname === "/spotify" && request.method === "GET") {
-        return json({ spotify: await spotifyNow(env) });
+        return json({ spotify: await cachedSpotifyNow(env) });
       }
       if (url.pathname === "/spotify/library" && request.method === "GET") {
         return json(await spotifyLibrary(env));
@@ -134,11 +145,13 @@ export default {
       if (url.pathname === "/spotify/play" && request.method === "POST") {
         const { deviceId, uri } = await request.json();
         await spotifyPlay(env, deviceId, uri);
+        invalidateCache("spotify:now");
         return json({ ok: true });
       }
       if (url.pathname === "/spotify/control" && request.method === "POST") {
         const { action } = await request.json();
         await spotifyControl(env, action);
+        invalidateCache("spotify:now");
         return json({ ok: true });
       }
       if (url.pathname === "/nest" && request.method === "GET") {
@@ -183,6 +196,95 @@ function clamp(n, lo, hi) {
   return Math.min(hi, Math.max(lo, isNaN(n) ? lo : n));
 }
 
+// Small in-memory cache for this Worker instance. The wall iPad, Office TV and
+// Study often ask for the same thing a few seconds apart; coalescing those
+// requests avoids repeating ICS parsing and upstream API calls. Entries also
+// serve stale-if-error for a bounded window, so a brief upstream outage does
+// not blank a display. This is deliberately not Cache API/KV: no extra setup,
+// and a redeploy naturally clears it.
+const responseCache = new Map();
+
+function cloneJson(value) {
+  return value == null ? value : JSON.parse(JSON.stringify(value));
+}
+
+function pruneCache(now = Date.now()) {
+  for (const [key, entry] of responseCache) {
+    if (!entry.promise && entry.staleUntil <= now) responseCache.delete(key);
+  }
+  // The key space is tiny, but keep a hard bound if query parameters grow.
+  while (responseCache.size > 50) {
+    const oldest = responseCache.keys().next().value;
+    if (oldest === undefined) break;
+    responseCache.delete(oldest);
+  }
+}
+
+function invalidateCache(key) {
+  const entry = responseCache.get(key);
+  if (entry) {
+    entry.expires = 0;
+    entry.staleUntil = 0;
+    entry.value = undefined;
+    entry.hasValue = false;
+  }
+}
+
+async function cachedJson(key, ttlMs, load, options = {}) {
+  const now = Date.now();
+  pruneCache(now);
+  let entry = responseCache.get(key);
+  if (entry && entry.hasValue && entry.expires > now) return cloneJson(entry.value);
+  if (entry && entry.promise) return cloneJson(await entry.promise);
+
+  if (!entry) {
+    entry = { hasValue: false, value: undefined, expires: 0, staleUntil: 0, promise: null };
+    responseCache.set(key, entry);
+  }
+
+  const staleValue = entry.hasValue && entry.staleUntil > now ? entry.value : undefined;
+  const hasStale = staleValue !== undefined;
+  entry.promise = (async () => {
+    try {
+      const value = await load();
+      if (options.reject && options.reject(value)) {
+        if (hasStale) return staleValue;
+        // Do not cache an all-feeds-down response when there is nothing older
+        // to serve; the next poll should be able to recover immediately.
+        entry.expires = 0;
+        entry.staleUntil = 0;
+        entry.hasValue = false;
+        entry.value = undefined;
+        return value;
+      }
+      const ttl = typeof options.ttlMs === "function" ? options.ttlMs(value) : ttlMs;
+      entry.value = cloneJson(value);
+      entry.hasValue = true;
+      entry.expires = Date.now() + ttl;
+      entry.staleUntil = entry.expires + (options.staleMs || 0);
+      return entry.value;
+    } catch (err) {
+      if (hasStale) return staleValue;
+      throw err;
+    } finally {
+      entry.promise = null;
+    }
+  })();
+
+  try {
+    return cloneJson(await entry.promise);
+  } catch (err) {
+    if (!entry.hasValue) responseCache.delete(key);
+    throw err;
+  }
+}
+
+function localDateKey(env) {
+  const tz = env.HOME_TZ || "America/Chicago";
+  const p = wallParts(new Date(), tz);
+  return `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`;
+}
+
 // ---------------------------------------------------------------- Todoist
 
 async function todoist(env, path, init = {}) {
@@ -207,15 +309,25 @@ async function todoistAll(env, path) {
 }
 
 async function projectIds(env) {
-  const projects = await todoistAll(env, "/projects");
-  const find = (name) => {
-    const p = projects.find((x) => x.name.toLowerCase() === name.toLowerCase());
-    return p ? p.id : null;
-  };
-  return {
-    chores: find(env.CHORES_PROJECT || "Chores"),
-    grocery: find(env.GROCERY_PROJECT || "Groceries"),
-  };
+  const choresName = env.CHORES_PROJECT || "Chores";
+  const groceryName = env.GROCERY_PROJECT || "Groceries";
+  const key = `todoist:projects:${choresName.toLowerCase()}:${groceryName.toLowerCase()}`;
+  return cachedJson(key, 24 * 60 * 60e3, async () => {
+    const projects = await todoistAll(env, "/projects");
+    const find = (name) => {
+      const p = projects.find((x) => x.name.toLowerCase() === name.toLowerCase());
+      return p ? p.id : null;
+    };
+    return {
+      chores: find(choresName),
+      grocery: find(groceryName),
+    };
+  }, {
+    staleMs: 24 * 60 * 60e3,
+    // If a project has not been created/renamed yet, retry soon instead of
+    // remembering the miss for a day.
+    ttlMs: (ids) => ids.chores && ids.grocery ? 24 * 60 * 60e3 : 60e3,
+  });
 }
 
 function trimTask(t) {
@@ -343,6 +455,25 @@ async function spotifyNow(env) {
     durationMs: item.duration_ms || 0,
     device: p.device ? p.device.name : null,
   };
+}
+
+// Every surface polls now-playing every 10 seconds while music plays. Cache
+// one Worker-side answer briefly, advancing progress on cache hits so clients
+// do not see the progress bar jump backwards.
+async function cachedSpotifyNow(env) {
+  if (!spotifyConfigured(env)) return null;
+  const cached = await cachedJson("spotify:now", 8e3, async () => {
+    const spotify = await spotifyNow(env);
+    return { fetchedAt: Date.now(), spotify };
+  }, { staleMs: 30e3 });
+  const spotify = cached.spotify;
+  if (spotify && spotify.active && spotify.playing && spotify.durationMs) {
+    spotify.progressMs = Math.min(
+      spotify.durationMs,
+      (spotify.progressMs || 0) + Math.max(0, Date.now() - cached.fetchedAt)
+    );
+  }
+  return spotify;
 }
 
 async function spotifyControl(env, action) {
