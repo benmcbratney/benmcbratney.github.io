@@ -198,8 +198,9 @@
 
   function renderNowNext(now) {
     now = now || new Date();
+    var strip = $("now-next");
     var label = $("now-next-label"), title = $("now-next-title"), meta = $("now-next-meta");
-    if (!label || !title || !meta) return;
+    if (!strip || !label || !title || !meta) return;
     var timed = (events || []).filter(function (e) { return !e.allDay; })
       .sort(function (a, b) { return a.start - b.start; });
     var current = timed.filter(function (e) { return e.start <= now && e.end > now; })[0];
@@ -209,12 +210,11 @@
       return e.allDay && ymd(e.start) === ymd(now);
     })[0];
     var chosen = current || next || allDay;
-    if (!chosen) {
-      label.textContent = "Clear ahead";
-      title.textContent = "Nothing else on the calendar";
-      meta.textContent = "Tap for today";
-      return;
-    }
+    // No current/next/all-day item: remove the whole strip instead of spending
+    // header space announcing that the calendar is clear. The separate rain
+    // heads-up pill below it is unaffected.
+    strip.hidden = !chosen;
+    if (!chosen) return;
     label.textContent = current ? "Now" : next ? "Next" : "Today";
     title.textContent = chosen.title || "Untitled event";
     var bits = [];
