@@ -440,7 +440,7 @@ Thanksgiving week, Dec 1–24).
 | Halloween | Oct 31 | Moonlit purple sky, orange clock, bats, cobwebs, a dangling spider | 🦇 💀 🕸️ 🎃 | Happy Halloween! |
 | Thanksgiving | Wed–Fri of Thanksgiving week | Autumn sunset, amber clock, falling maple leaves | 🦃 🏈 🍂 🥧 | Thanksgiving tomorrow! / Happy Thanksgiving! / Happy Thanksgiving weekend! |
 | Christmas | Dec 1–25 | Snowy night sky, a decorated tree with twinkling lights, a glowing star and presents, a Santa hat on the red clock (green date tiles), falling snow, twinkling string lights | 🎄 ⭐ 🔥 🧣 | 26 days until Christmas! (counting down) / Merry Christmas Eve! / Merry Christmas! |
-| New Year's | Dec 31–Jan 1 | Midnight sky, gold clock, gold fireworks | 🎆 🏆 ❄️ 🎩 | Happy New Year's Eve! / Happy New Year 2027! (the new year) |
+| New Year's | Dec 31–Jan 1 | Midnight sky, gold clock, gold fireworks; on New Year's Eve the calendar card becomes a live countdown to midnight (final 60 seconds in big gold numbers), then "Happy New Year!" with confetti until 12:30am, and the night clock waits until 12:30am | 🎆 🏆 ❄️ 🎩 | Happy New Year's Eve! / Happy New Year 2027! (the new year) |
 | Valentine's Day | Feb 14 | Rosy sky, pink clock, floating hearts | 💌 💘 💗 🌹 | Happy Valentine's Day! |
 | St. Patrick's Day | Mar 17 | Emerald sky with a soft rainbow, green clock with gold date tiles, drifting shamrocks | ☘️ 🍀 🌈 🎩 | Happy St. Patrick's Day! |
 | 4th of July | Jul 4 | Starry navy sky, red clock, red/white/blue fireworks, bunting along the top | 🇺🇸 ⚾ 🎆 🌭 | Happy 4th of July! |

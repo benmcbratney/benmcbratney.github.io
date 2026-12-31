@@ -424,6 +424,23 @@ body.glass-dark .tstat.cooling .t-status, body.glass-dark .tstat.cooling .t-targ
 .countdown-list.one .cdn-num { font-size: 9.4em; }
 .countdown-list .cdn-num.today { font-size: 3.75em; font-weight: 600; letter-spacing: 0; padding: 0.35em 0; } /* small enough that 'Today!' fits */
 
+/* New Year's Eve: the calendar card becomes a live countdown to midnight. */
+.card.agenda { position: relative; overflow: hidden; }
+.card.agenda.nye > h2, .card.agenda.nye > .agenda-list, .card.agenda.nye > .countdown-face { display: none; }
+.nye-face { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.nye-face[hidden] { display: none; }
+.nye-face h2 { align-self: stretch; }
+.nye-time { font-size: 92px; font-weight: 200; line-height: 1; letter-spacing: -2px; font-variant-numeric: tabular-nums; margin-top: auto; }
+.nye-time.final { font-size: 150px; font-weight: 600; color: var(--accent); animation: pop 1s ease-in-out infinite; }
+.nye-sub { font-size: 16px; font-weight: 700; text-transform: uppercase; letter-spacing: 2px; color: var(--muted); margin: 10px 0 auto; }
+.nye-cheer-icon { font-size: 72px; line-height: 1.1; }
+.nye-cheer { font-size: 44px; font-weight: 800; line-height: 1.1; margin-top: 6px; }
+.nye-year { font-size: 96px; font-weight: 200; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
+@media (orientation: portrait) {
+  .nye-time { font-size: 72px; } .nye-time.final { font-size: 110px; }
+  .nye-cheer-icon { font-size: 52px; } .nye-cheer { font-size: 34px; } .nye-year { font-size: 72px; }
+}
+
 .agenda-list, .tasks { overflow-y: auto; -webkit-overflow-scrolling: touch; flex: 1; min-height: 0; }
 
 /* ---------------------------------------------------------------- agenda */
