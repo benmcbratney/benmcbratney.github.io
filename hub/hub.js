@@ -3589,11 +3589,19 @@
         // Don't yank the page out from under someone typing or in settings.
         var active = document.activeElement;
         if ((active && active.tagName === "INPUT") || document.querySelector(".modal:not([hidden])")) return;
-        // At most one update reload per 30 minutes, in case a cache serves stale files.
-        var last = 0;
-        try { last = +localStorage.getItem("homehub.updateReload") || 0; } catch (e) {}
-        if (Date.now() - last < 30 * 60 * 1000) return;
-        try { localStorage.setItem("homehub.updateReload", String(Date.now())); } catch (e) {}
+        // If we already reloaded for this same version and still aren't running it, a
+        // cache is serving stale files: try that version again at most every 30 minutes
+        // so the iPad can't loop. A newer version than the last try loads right away.
+        var last = 0, lastVersion = "";
+        try {
+          last = +localStorage.getItem("homehub.updateReload") || 0;
+          lastVersion = localStorage.getItem("homehub.updateReloadVersion") || "";
+        } catch (e) {}
+        if (lastVersion === v.version && Date.now() - last < 30 * 60 * 1000) return;
+        try {
+          localStorage.setItem("homehub.updateReload", String(Date.now()));
+          localStorage.setItem("homehub.updateReloadVersion", v.version);
+        } catch (e) {}
         freshReload(v.version);
       })
       .catch(function () {});
