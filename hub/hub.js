@@ -327,7 +327,7 @@
     updateSkin(now);
     updateBackdrop();
 
-    var night = isNightHour(h) && Date.now() > wakeUntil && $("settings").hidden;
+    var night = isNightHour(h) && Date.now() > wakeUntil && $("settings").hidden && !nyeAwake(now); // stay up for midnight on NYE
     $("night").hidden = !night;
     document.body.classList.toggle("is-night", night);
     if (night) {
@@ -2304,6 +2304,7 @@
   var flipSeconds = 0;
   function tickCountdownFlip() {
     flipSeconds += 5;
+    if (nyeShown) return; // New Year's Eve countdown has the card
     if (showingCountdown && !flipping) fitCountdown(); // the card may have changed height
     var busy = document.querySelector(".modal:not([hidden])") || !$("night").hidden;
     if (showingCountdown) {
@@ -2314,6 +2315,67 @@
     }
   }
   $("countdown-face").addEventListener("click", function () { flipSeconds = 0; flipCalendar(false); });
+
+  // ------------------------------------------------------------- New Year's countdown
+  // On New Year's Eve the calendar card becomes a live countdown to midnight (hours,
+  // minutes, seconds), and the emoji countdown flip waits. At midnight it turns into
+  // "Happy New Year!" with confetti for half an hour, then the calendar comes back.
+  // The night clock holds off until 12:30am so it doesn't cover the big moment.
+
+  function nyeMode(now) {
+    if (now.getMonth() === 11 && now.getDate() === 31) return "count";
+    if (now.getMonth() === 0 && now.getDate() === 1 && now.getHours() === 0 && now.getMinutes() < 30) return "cheer";
+    return "";
+  }
+  function nyeAwake(now) { return !!nyeMode(now); }
+
+  var nyeShown = "";
+  function tickNye() {
+    var now = new Date(), mode = nyeMode(now), card = document.querySelector(".card.agenda"), box = $("nye-face");
+    if (mode !== nyeShown) {
+      nyeShown = mode;
+      card.classList.toggle("nye", !!mode);
+      box.hidden = !mode;
+      box.innerHTML = "";
+      if (mode === "count") {
+        box.appendChild(el("h2", null, "🎆 Countdown to " + (now.getFullYear() + 1)));
+        box.appendChild(el("div", "nye-time"));
+        box.appendChild(el("div", "nye-sub", "until midnight"));
+      } else if (mode === "cheer") {
+        box.appendChild(el("div", "nye-cheer-icon", "🎉"));
+        box.appendChild(el("div", "nye-cheer", "Happy New Year!"));
+        box.appendChild(el("div", "nye-year", String(now.getFullYear())));
+        nyeConfetti();
+        tickClock(); // flip the clock, date and footer greeting over to the new year right away
+      }
+      if (mode && showingCountdown) { showingCountdown = false; card.classList.remove("show-countdown"); }
+    }
+    if (mode === "count") {
+      var left = Math.max(0, Math.ceil((new Date(now.getFullYear() + 1, 0, 1) - now) / 1000));
+      var h = Math.floor(left / 3600), m = Math.floor(left % 3600 / 60), sec = left % 60;
+      var t = box.querySelector(".nye-time");
+      t.textContent = left <= 60 ? String(left) : h + ":" + pad(m) + ":" + pad(sec);
+      t.classList.toggle("final", left <= 60);
+      box.querySelector(".nye-sub").textContent = left <= 60 ? "seconds to go!" : "until midnight";
+    }
+  }
+
+  function nyeConfetti() {
+    var card = document.querySelector(".card.agenda");
+    var colors = ["#f4c95d", "#ffffff", "#ff5a5a", "#5b8cff", "#7fe09a", "#ff8ad8"];
+    for (var i = 0; i < 80; i++) {
+      var c = el("span", "confetti");
+      c.style.left = Math.random() * 100 + "%";
+      c.style.background = colors[i % colors.length];
+      c.style.animationDelay = Math.random() * 1.5 + "s";
+      c.style.setProperty("--drift", (Math.random() * 160 - 80) + "px");
+      card.appendChild(c);
+    }
+    setTimeout(function () {
+      var bits = card.querySelectorAll(".confetti");
+      for (var j = 0; j < bits.length; j++) bits[j].remove();
+    }, 4500);
+  }
 
   // ------------------------------------------------------------- Todoist lists
 
@@ -3583,7 +3645,7 @@
   setInterval(function () { sportsTicks++; if (sportsLive() || sportsTicks % 5 === 0) loadSports(); }, 60 * 1000);
   setInterval(function () { renderAgenda(); renderWearCard(); renderStatus(); }, 60 * 1000); // keep "now"/"past" styling current
   setInterval(checkForUpdate, 10 * 60 * 1000);
-  setInterval(function () { tickTimers(); renderSpotifyProgress(); }, 1000);
+  setInterval(function () { tickTimers(); renderSpotifyProgress(); tickNye(); }, 1000);
   // Spotify: every 10s while something's playing, every 30s otherwise.
   setInterval(function () {
     spotifyPolls++;
