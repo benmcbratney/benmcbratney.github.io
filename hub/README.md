@@ -417,7 +417,7 @@ Settings still win. If night mode starts before 11pm (⚙︎ → Night starts), 
 - **Princess:** a pastel castle in the clouds. Soft white panels with gold trim, script titles, a crown on the clock, sparkles, a castle on the horizon, and a unicorn floating by.
 - **Cars & trucks:** for Tommy. Dark asphalt with lane lines, every card a road sign (green highway calendar, blue weather, brown scores, yellow thermostats, orange construction "What to wear"), a license-plate clock reading "TOMMY'S GARAGE", and cars, trucks, a fire engine, a tractor and a helicopter driving across in their lanes.
 
-They use original drawings and Apple's emoji, not licensed characters or brands. In December, Christmas takes the weekends too. ⚙︎ → **Look** can also pin any of them, or
+They use original drawings and Apple's emoji, not licensed characters or brands. From Dec 1 to 25, Christmas takes the weekends too. ⚙︎ → **Look** can also pin any of them, or
 pick "Kids' looks, every hour" to keep the hourly swap going all week.
 
 Every look except Glass skips the weather photo and turns darker once the sun is down. On a holiday,
@@ -430,18 +430,24 @@ The hub dresses up for a few holidays, going by the iPad's own date, and switche
 itself at midnight. Each one swaps the weather photo for its own sky, tints the panels, recolors
 the flip clock (on the night screen too), swaps the card icons and puts a greeting in the footer.
 
+Which look wins, highest first: a holiday's actual day (Thanksgiving Day, Christmas Day,
+Halloween, New Year's Eve and Day, ...), then a Bears game day, then a look picked in ⚙︎ →
+**Look** (anything but "New each day"), then the days around a holiday (the Wed/Fri of
+Thanksgiving week, Dec 1–24).
+
 | Holiday | When | Look | Icons | Footer |
 |---|---|---|---|---|
 | Halloween | Oct 31 | Moonlit purple sky, orange clock, bats, cobwebs, a dangling spider | 🦇 💀 🕸️ 🎃 | Happy Halloween! |
 | Thanksgiving | Wed–Fri of Thanksgiving week | Autumn sunset, amber clock, falling maple leaves | 🦃 🏈 🍂 🥧 | Thanksgiving tomorrow! / Happy Thanksgiving! / Happy Thanksgiving weekend! |
-| Christmas | All of December | Snowy night sky, a decorated tree with twinkling lights, a glowing star and presents, a Santa hat on the red clock (green date tiles), falling snow, twinkling string lights | 🎄 ⭐ 🔥 🧣 | 26 days until Christmas! (counting down) / Merry Christmas Eve! / Merry Christmas! / Happy holidays! (Dec 26–30) / Happy New Year's Eve! |
-| New Year's | Jan 1 | Midnight sky, gold clock, gold fireworks | 🎆 🏆 ❄️ 🎩 | Happy New Year 2027! (the new year) |
+| Christmas | Dec 1–25 | Snowy night sky, a decorated tree with twinkling lights, a glowing star and presents, a Santa hat on the red clock (green date tiles), falling snow, twinkling string lights | 🎄 ⭐ 🔥 🧣 | 26 days until Christmas! (counting down) / Merry Christmas Eve! / Merry Christmas! |
+| New Year's | Dec 31–Jan 1 | Midnight sky, gold clock, gold fireworks | 🎆 🏆 ❄️ 🎩 | Happy New Year's Eve! / Happy New Year 2027! (the new year) |
 | Valentine's Day | Feb 14 | Rosy sky, pink clock, floating hearts | 💌 💘 💗 🌹 | Happy Valentine's Day! |
 | St. Patrick's Day | Mar 17 | Emerald sky with a soft rainbow, green clock with gold date tiles, drifting shamrocks | ☘️ 🍀 🌈 🎩 | Happy St. Patrick's Day! |
 | 4th of July | Jul 4 | Starry navy sky, red clock, red/white/blue fireworks, bunting along the top | 🇺🇸 ⚾ 🎆 🌭 | Happy 4th of July! |
 
-Christmas can also be picked in ⚙︎ → **Look** to show it any day (a Bears game day or another
-holiday's actual day still wins). To preview one on any day, add `?halloween`, `?thanksgiving`, `?christmas`, `?newyear`,
+Christmas can also be picked in ⚙︎ → **Look** to show it early, in the two months before
+Christmas (a Bears game day or another holiday's actual day still wins). After Christmas a pinned
+Christmas look stops on its own, and the hub goes back to the rotation. To preview one on any day, add `?halloween`, `?thanksgiving`, `?christmas`, `?newyear`,
 `?valentines`, `?stpatricks` or `?july4` to the address.
 The themes live in the `HOLIDAYS` table in `hub.js` and the holidays section of `hub.css`.
 

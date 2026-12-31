@@ -530,16 +530,15 @@
     },
     christmas: {
       day: function (d) { return d.getMonth() === 11 && d.getDate() === 25; },
-      on: function (d) { return d.getMonth() === 11; },
+      on: function (d) { return d.getMonth() === 11 && d.getDate() <= 25; }, // Dec 1 through Christmas Day
+      date: function (y) { return new Date(y, 11, 25); }, // for a Christmas look pinned in Settings
       icons: { agenda: "🎄", scores: "⭐", nest: "🔥", wear: "🧣" },
-      // A countdown to Christmas (the look can be pinned any time of year), then
-      // greetings for Christmas Eve, the day, the week after and New Year's Eve.
+      // A countdown to Christmas (the look can be pinned in the run-up), then greetings
+      // for Christmas Eve and the day.
       greeting: function (d) {
         var day = d.getDate(), dec = d.getMonth() === 11;
         if (dec && day === 24) return ["🎅", " Merry Christmas Eve!"];
         if (dec && day === 25) return ["🎄", " Merry Christmas!"];
-        if (dec && day === 31) return ["🎉", " Happy New Year's Eve!"];
-        if (dec && day > 25) return ["🎄", " Happy holidays!"];
         var today = new Date(d.getFullYear(), d.getMonth(), day);
         var days = Math.round((new Date(d.getFullYear(), 11, 25) - today) / 864e5); // round() absorbs DST
         return ["🎄", " " + days + (days === 1 ? " day" : " days") + " until Christmas!"];
@@ -584,9 +583,12 @@
       },
     },
     newyear: {
-      on: function (d) { return d.getMonth() === 0 && d.getDate() === 1; },
+      on: function (d) { return (d.getMonth() === 0 && d.getDate() === 1) || (d.getMonth() === 11 && d.getDate() === 31); }, // NYE and the day
       icons: { agenda: "🎆", scores: "🏆", nest: "❄️", wear: "🎩" },
-      greeting: function (d) { return ["🥂", " Happy New Year " + d.getFullYear() + "!"]; },
+      greeting: function (d) {
+        if (d.getMonth() === 11) return ["🎉", " Happy New Year's Eve!"];
+        return ["🥂", " Happy New Year " + d.getFullYear() + "!"];
+      },
       confetti: ["#f4c95d", "#ffffff", "#c9a227", "#b9c3d6", "#ffe8a3", "#1b1b2a"],
       build: function (scene, front) {
         scene.appendChild(el("div", "hd-stars"));
@@ -628,22 +630,33 @@
     },
   };
 
-  // On a holiday's actual day the holiday wins over everything, Bears games included.
-  // Around it (the Wed/Fri of Thanksgiving week, the rest of December) a Bears game
-  // day still gets the Bears look. Single-day holidays are always their actual day.
+  // Who wins, highest first:
+  //   1. a holiday's actual day (Thanksgiving Day, Christmas Day, Halloween, New Year's
+  //      Eve and Day...), over everything, Bears games included
+  //   2. a Bears game day
+  //   3. a look picked in Settings (⚙︎ → Look), anything but "New each day"
+  //   4. the days around a holiday (the Wed/Fri of Thanksgiving week, Dec 1-24)
+  // A Christmas look picked in Settings counts as a holiday only in the two months
+  // up to Christmas, so it can't keep the hub on Christmas into January.
   function activeHoliday(now) {
     if (holidayPreview) return holidayPreview;
     var game = !skinPreview && bearsGame(now);
+    var pinned = !skinPreview && settings.skin && settings.skin !== "rotate";
     for (var name in HOLIDAYS) {
       var h = HOLIDAYS[name];
       if (!h.on(now)) continue;
-      return game && !(h.day || h.on)(now) ? "" : name;
+      if ((h.day || h.on)(now)) return name;
+      return game || (pinned && !HOLIDAYS[settings.skin]) ? "" : name;
     }
-    // A holiday look pinned in Settings (⚙︎ → Look) shows any day, like any pinned
-    // look: a Bears game day still wins.
-    if (HOLIDAYS[settings.skin] && !game && !skinPreview) return settings.skin;
+    var ph = pinned && !game && HOLIDAYS[settings.skin];
+    if (ph && ph.date) {
+      var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      var until = Math.round((ph.date(now.getFullYear()) - today) / 864e5); // round() absorbs DST
+      if (until >= 0 && until <= 60) return settings.skin;
+    }
     return "";
   }
+
 
 
   function updateHoliday(now) {
